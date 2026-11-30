@@ -1,9 +1,42 @@
 import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron'
-import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import { APP_ID, APP_NAME, IPC_CHANNELS } from '../shared/constants'
 import type { AppInfo } from '../shared/types/api'
+import type { LoadAudioFileResult } from '../shared/types/audio'
 
 let mainWindow: BrowserWindow | null = null
+
+const AUDIO_EXTENSIONS = new Set(['.wav', '.mp3', '.ogg', '.flac', '.m4a'])
+
+const AUDIO_MIME_TYPES: Record<string, string> = {
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4'
+}
+
+function resolveMediaPath(storageKey: string): string {
+  const key = storageKey.trim().replace(/\\/g, '/')
+  if (!key || key.startsWith('/') || /^[a-zA-Z]:/.test(key) || isAbsolute(key)) {
+    throw new Error('Clave de archivo no válida.')
+  }
+  const segments = key.split('/').filter(Boolean)
+  if (segments.some((segment) => segment === '.' || segment === '..')) {
+    throw new Error('Ruta de archivo no permitida.')
+  }
+  const extension = extname(key).toLowerCase()
+  if (!AUDIO_EXTENSIONS.has(extension)) {
+    throw new Error('Formato de audio no permitido.')
+  }
+  const mediaRoot = resolve(app.getPath('userData'), 'media')
+  const filePath = resolve(mediaRoot, ...segments)
+  if (!filePath.startsWith(`${mediaRoot}${sep}`)) {
+    throw new Error('Ruta de archivo no permitida.')
+  }
+  return filePath
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -61,6 +94,22 @@ function registerIpcHandlers(): void {
       isPackaged: app.isPackaged
     }
   })
+
+  ipcMain.handle(
+    IPC_CHANNELS.audio.loadFile,
+    async (_event, storageKey: unknown): Promise<LoadAudioFileResult> => {
+      if (typeof storageKey !== 'string') {
+        throw new Error('Clave de archivo no válida.')
+      }
+      const filePath = resolveMediaPath(storageKey)
+      const file = await readFile(filePath)
+      return {
+        data: new Uint8Array(file.buffer, file.byteOffset, file.byteLength),
+        mimeType: AUDIO_MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
+        fileName: basename(filePath)
+      }
+    }
+  )
 }
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock()

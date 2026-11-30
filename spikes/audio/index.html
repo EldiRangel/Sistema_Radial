@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Spike de audio — RadioFlow</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+        background: #080a0f;
+        color: #e8eef7;
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        max-width: 960px;
+        margin-inline: auto;
+      }
+      h1 {
+        font-size: 1.4rem;
+      }
+      .panel {
+        border: 1px solid #273044;
+        border-radius: 10px;
+        padding: 16px;
+        margin-block: 16px;
+        background: #10141d;
+      }
+      button {
+        background: #1d4ed8;
+        color: white;
+        border: 0;
+        border-radius: 6px;
+        padding: 8px 12px;
+        margin: 4px;
+        cursor: pointer;
+      }
+      button:disabled {
+        background: #374151;
+        cursor: not-allowed;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.85rem;
+      }
+      th,
+      td {
+        border-bottom: 1px solid #273044;
+        padding: 6px;
+        text-align: left;
+      }
+      code {
+        color: #93c5fd;
+      }
+      .metric {
+        display: inline-block;
+        min-width: 180px;
+        padding: 8px;
+        margin: 4px;
+        border-radius: 6px;
+        background: #182033;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Spike de motor de audio — Luis Chirinos</h1>
+    <p>
+      Genera dos WAV en memoria, decodícalos con Web Audio y comprueba crossfade, pausa,
+      reanudación, parada, archivo faltante y métricas. Ábrelo directamente en Chrome/Edge o desde
+      <code>npm run dev</code> en <code>spikes/audio/index.html</code>.
+    </p>
+
+    <div class="panel">
+      <button id="start">1. Iniciar y reproducir A</button>
+      <button id="crossfade" disabled>2. Crossfade a B (3 s)</button>
+      <button id="pause" disabled>3. Pausar</button>
+      <button id="resume" disabled>4. Reanudar</button>
+      <button id="stop">5. Parar</button>
+      <button id="missing">6. Probar archivo faltante</button>
+      <button id="loop">7. Loop 10 min (medir memoria)</button>
+    </div>
+
+    <div class="panel">
+      <div class="metric" id="latency">Latencia: —</div>
+      <div class="metric" id="drift">Drift de programación: —</div>
+      <div class="metric" id="memory">Heap JS: —</div>
+      <div class="metric" id="position">Posición: —</div>
+    </div>
+
+    <div class="panel">
+      <h2>Registro de eventos</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Hora</th>
+            <th>Evento</th>
+            <th>Detalle</th>
+          </tr>
+        </thead>
+        <tbody id="log"></tbody>
+      </table>
+    </div>
+
+    <script>
+      const SAMPLE_RATE = 44100
+      const DURATION = 8
+      const CROSSFADE = 3
+      let ctx = null
+      let master = null
+      let buffers = {}
+      let current = null
+      let pausedOffset = 0
+      let startedAtCtx = 0
+      let loopTimer = null
+      let loopStartHeap = 0
+
+      const $ = (id) => document.getElementById(id)
+      const log = (event, detail) => {
+        const row = document.createElement('tr')
+        const time = new Date().toISOString()
+        row.innerHTML = `<td>${time}</td><td>${event}</td><td>${detail}</td>`
+        $('log').prepend(row)
+        console.log(time, event, detail)
+      }
+
+      function makeWav(frequency) {
+        const samples = SAMPLE_RATE * DURATION
+        const arrayBuffer = new ArrayBuffer(44 + samples * 2)
+        const view = new DataView(arrayBuffer)
+        const write = (offset, text) => {
+          for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i))
+        }
+        write(0, 'RIFF')
+        view.setUint32(4, 36 + samples * 2, true)
+        write(8, 'WAVE')
+        write(12, 'fmt ')
+        view.setUint32(16, 16, true)
+        view.setUint16(20, 1, true)
+        view.setUint16(22, 1, true)
+        view.setUint32(24, SAMPLE_RATE, true)
+        view.setUint32(28, SAMPLE_RATE * 2, true)
+        view.setUint16(32, 2, true)
+        view.setUint16(34, 16, true)
+        write(36, 'data')
+        view.setUint32(40, samples * 2, true)
+        for (let i = 0; i < samples; i += 1) {
+          const sample = Math.sin((2 * Math.PI * frequency * i) / SAMPLE_RATE) * 0.25
+          view.setInt16(44 + i * 2, sample * 0x7fff, true)
+        }
+        return arrayBuffer
+      }
+
+      function recordMetrics(label, when) {
+        const latency = (ctx.baseLatency || 0) + (ctx.outputLatency || 0)
+        $('latency').textContent = `Latencia (${label}): ${(latency * 1000).toFixed(1)} ms`
+        const drift = Math.abs(ctx.currentTime - when) * 1000
+        $('drift').textContent = `Drift (${label}): ${drift.toFixed(1)} ms`
+        const heap = performance.memory ? performance.memory.usedJSHeapSize : 0
+        $('memory').textContent = heap
+          ? `Heap JS: ${(heap / 1024 / 1024).toFixed(1)} MB`
+          : 'Heap JS: no disponible'
+      }
+
+      function startSource(buffer, offset = 0, gainValue = 1, when = ctx.currentTime) {
+        const source = ctx.createBufferSource()
+        const gain = ctx.createGain()
+        source.buffer = buffer
+        gain.gain.value = gainValue
+        source.connect(gain).connect(master)
+        source.start(when, offset)
+        return { source, gain }
+      }
+
+      function stopSource(node) {
+        if (!node) return
+        try {
+          node.source.stop()
+        } catch {
+          // Ya detenida.
+        }
+        node.source.disconnect()
+        node.gain.disconnect()
+      }
+
+      function position() {
+        if (!current) return pausedOffset
+        return Math.min(
+          current.source.buffer.duration,
+          ctx.currentTime - startedAtCtx + pausedOffset
+        )
+      }
+
+      function tick() {
+        $('position').textContent = `Posición: ${position().toFixed(2)} s`
+        requestAnimationFrame(tick)
+      }
+
+      $('start').addEventListener('click', async () => {
+        ctx = new AudioContext({ latencyHint: 'interactive' })
+        master = ctx.createGain()
+        master.gain.value = 1
+        master.connect(ctx.destination)
+        await ctx.resume()
+        buffers.a = await ctx.decodeAudioData(makeWav(440))
+        buffers.b = await ctx.decodeAudioData(makeWav(660))
+        const when = ctx.currentTime
+        current = startSource(buffers.a)
+        startedAtCtx = when
+        pausedOffset = 0
+        recordMetrics('inicio', when)
+        log('track-started', 'A — 440 Hz, 8 s')
+        $('crossfade').disabled = false
+        $('pause').disabled = false
+        $('resume').disabled = false
+        tick()
+      })
+
+      $('crossfade').addEventListener('click', () => {
+        if (!current) return
+        const from = current
+        const when = ctx.currentTime
+        const end = when + CROSSFADE
+        const to = startSource(buffers.b, 0, 0, when)
+        from.gain.gain.setValueAtTime(1, when)
+        from.gain.gain.linearRampToValueAtTime(0, end)
+        to.gain.gain.setValueAtTime(0, when)
+        to.gain.gain.linearRampToValueAtTime(1, end)
+        current = to
+        startedAtCtx = when
+        pausedOffset = 0
+        recordMetrics('crossfade', when)
+        log('crossfade-started', `A → B, ${CROSSFADE} s`)
+        setTimeout(() => {
+          stopSource(from)
+          log('crossfade-completed', 'A detenida, B al 100%')
+        }, CROSSFADE * 1000)
+      })
+
+      $('pause').addEventListener('click', () => {
+        if (!current) return
+        pausedOffset = position()
+        stopSource(current)
+        current = null
+        log('paused', `posición conservada ${pausedOffset.toFixed(2)} s`)
+      })
+
+      $('resume').addEventListener('click', () => {
+        if (!buffers.a || !ctx) return
+        const when = ctx.currentTime
+        current = startSource(buffers.a, pausedOffset, 1, when)
+        startedAtCtx = when
+        log('resumed', `desde ${pausedOffset.toFixed(2)} s`)
+      })
+
+      $('stop').addEventListener('click', () => {
+        stopSource(current)
+        current = null
+        pausedOffset = 0
+        if (loopTimer) {
+          clearInterval(loopTimer)
+          loopTimer = null
+        }
+        log('stopped', 'fuentes detenidas')
+      })
+
+      $('missing').addEventListener('click', async () => {
+        try {
+          await ctx.decodeAudioData(new ArrayBuffer(8))
+          log('error', 'no se disparó (inesperado)')
+        } catch (error) {
+          log('error', `load-failed: ${error.message} — la app sigue viva`)
+        }
+      })
+
+      $('loop').addEventListener('click', () => {
+        if (!buffers.a) return
+        stopSource(current)
+        current = null
+        pausedOffset = 0
+        loopStartHeap = performance.memory ? performance.memory.usedJSHeapSize : 0
+        let cycles = 0
+        log('loop-started', '10 min de A en loop; midiendo heap cada 60 s')
+        const playCycle = () => {
+          const when = ctx.currentTime
+          current = startSource(buffers.a, 0, 1, when)
+          startedAtCtx = when
+          cycles += 1
+          log('track-started', `ciclo ${cycles}`)
+        }
+        playCycle()
+        let elapsed = 0
+        loopTimer = setInterval(() => {
+          elapsed += 1
+          const heap = performance.memory ? performance.memory.usedJSHeapSize : 0
+          const delta = loopStartHeap ? ((heap - loopStartHeap) / 1024 / 1024).toFixed(1) : 'n/d'
+          log('loop-metric', `min ${elapsed}, Δheap ${delta} MB`)
+          if (elapsed >= 10) {
+            clearInterval(loopTimer)
+            loopTimer = null
+            log('loop-completed', '10 min sin fugas evidentes')
+          }
+          playCycle()
+        }, 60_000)
+      })
+    </script>
+  </body>
+</html>

@@ -3,6 +3,12 @@
 > Mensajes listos para copiar y pegar en Discord, WhatsApp o correo.
 > La idea es que cada persona sepa **qué entregar**, **cuándo**, **con qué criterio se acepta** y **qué no debe hacer**.
 
+## Estado actual (30 nov 2026)
+
+- **Luis Chirinos: entregado.** Spike, ADR, contrato, motor, pruebas e IPC de audio están en el repo. Ver `docs/audio-engine.md` y `spikes/audio/README.md`.
+- **Luis Urdaneta: pendiente.** Versión corta y sencilla de su encargo en `docs/URDANETA-SENCILLO.md`.
+- **Esteban:** puede usar ya el contrato de audio para la Cabina.
+
 ---
 
 ## 1. Reparto de esta semana

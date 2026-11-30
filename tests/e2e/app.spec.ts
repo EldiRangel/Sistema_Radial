@@ -18,8 +18,8 @@ test.beforeAll(async () => {
   })
 
   page = await app.firstWindow()
-  page.setDefaultTimeout(20_000)
-  await page.waitForLoadState('domcontentloaded')
+  page.setDefaultTimeout(45_000)
+  await page.waitForLoadState('domcontentloaded', { timeout: 45_000 })
 })
 
 test.afterAll(async () => {

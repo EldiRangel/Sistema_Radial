@@ -4,8 +4,13 @@ export interface AppInfo {
   isPackaged: boolean
 }
 
+import type { LoadAudioFileResult } from './audio'
+
 export interface RadioFlowApi {
   app: {
     getInfo: () => Promise<AppInfo>
+  }
+  audio: {
+    loadFile: (storageKey: string) => Promise<LoadAudioFileResult>
   }
 }
