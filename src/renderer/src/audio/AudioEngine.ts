@@ -21,6 +21,7 @@ export interface AudioEngineOptions {
 }
 
 type Listener<K extends keyof AudioEngineEventMap> = (payload: AudioEngineEventMap[K]) => void
+type AnyListener = (payload: AudioEngineEventMap[keyof AudioEngineEventMap]) => void
 
 interface PlayingSource {
   source: AudioBufferSourceNode
@@ -29,16 +30,12 @@ interface PlayingSource {
   track: AudioTrack
   startedAt: number
   offsetSeconds: number
+  endTimer: ReturnType<typeof setTimeout> | null
 }
 
-interface ScheduledCrossfade {
-  from: PlayingSource | null
+interface ActiveCrossfade {
+  from: PlayingSource
   to: PlayingSource
-  startsAt: number
-  endsAt: number
-  durationSeconds: number
-  fromTrackId: string | null
-  toTrackId: string
 }
 
 /**
@@ -50,15 +47,12 @@ export class AudioEngine {
   private readonly crossfadeSeconds: number
   private readonly getNow: () => number
   private readonly createContext: () => AudioContext
-  private readonly listeners: {
-    [K in keyof AudioEngineEventMap]?: Set<Listener<K>>
-  } = {}
+  private readonly listeners = new Map<keyof AudioEngineEventMap, Set<AnyListener>>()
 
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
   private buffers = new Map<string, AudioBuffer>()
   private tracks = new Map<string, AudioTrack>()
-  private failedLoads = new Set<string>()
   private timers = new Set<ReturnType<typeof setTimeout>>()
   private queue: string[] = []
   private current: PlayingSource | null = null
@@ -66,7 +60,7 @@ export class AudioEngine {
   private pausedPosition = 0
   private currentStatus: AudioEngineState['status'] = 'idle'
   private volume = 1
-  private crossfade: ScheduledCrossfade | null = null
+  private crossfade: ActiveCrossfade | null = null
   private liveSource: PlayingSource | null = null
   private disposed = false
 
@@ -83,13 +77,14 @@ export class AudioEngine {
   }
 
   on<K extends keyof AudioEngineEventMap>(event: K, listener: Listener<K>): () => void {
-    const set = (this.listeners[event] ??= new Set() as never)
-    ;(set as Set<Listener<K>>).add(listener)
+    const set = this.listeners.get(event) ?? new Set<AnyListener>()
+    this.listeners.set(event, set)
+    set.add(listener as AnyListener)
     return () => this.off(event, listener)
   }
 
   off<K extends keyof AudioEngineEventMap>(event: K, listener: Listener<K>): void {
-    this.listeners[event]?.delete(listener as never)
+    this.listeners.get(event)?.delete(listener as AnyListener)
   }
 
   /** Must be called from a user gesture (click / keypress) in the renderer. */
@@ -98,71 +93,35 @@ export class AudioEngine {
     try {
       const ctx = this.ensureContext()
       if (ctx.state === 'suspended') await ctx.resume()
-    } catch (error) {
-      this.emitError({
-        code: 'context-unavailable',
-        message: 'No se pudo iniciar el audio.',
-        timestamp: Date.now()
-      })
-      throw error
+    } catch {
+      this.emitError('context-unavailable', 'No se pudo iniciar el audio.')
     }
   }
 
   async load(track: AudioTrack, data?: Uint8Array): Promise<void> {
-    if (this.disposed) return
-    const ctx = this.ensureContext()
-    this.tracks.set(track.id, track)
-    if (!this.queue.includes(track.id)) this.queue.push(track.id)
-    if (this.buffers.has(track.id) || !data) return
-    this.setStatus('loading')
-    try {
-      const copy = new Uint8Array(data)
-      const buffer = await ctx.decodeAudioData(copy.buffer as ArrayBuffer)
-      this.buffers.set(track.id, buffer)
-      this.failedLoads.delete(track.id)
-      this.restoreStatusAfterLoad()
-    } catch {
-      this.failedLoads.add(track.id)
-      this.emitError({
-        code: 'load-failed',
-        message: `No se pudo cargar "${track.title}".`,
-        trackId: track.id,
-        timestamp: Date.now()
-      })
-      this.restoreStatusAfterLoad()
-    }
+    await this.loadTrack(track, data, true)
   }
 
   async play(track: AudioTrack, offsetSeconds = 0): Promise<void> {
     if (this.disposed) return
-    if (offsetSeconds < 0) {
-      this.emitError({
-        code: 'invalid-offset',
-        message: 'La posición de inicio no puede ser negativa.',
-        trackId: track.id,
-        timestamp: Date.now()
-      })
+    if (!Number.isFinite(offsetSeconds) || offsetSeconds < 0) {
+      this.emitError('invalid-offset', 'La posición de inicio no puede ser negativa.', track.id)
       return
     }
+
+    const buffer = await this.loadTrack(track, undefined, true)
+    if (!buffer) {
+      this.emitError('not-loaded', `El archivo de "${track.title}" no está disponible.`, track.id)
+      return
+    }
+
+    this.cancelCrossfade()
     this.stopCurrent()
-    this.clearCrossfade()
-    await this.load(track)
-    const buffer = this.buffers.get(track.id)
-    if (!buffer && !this.failedLoads.has(track.id)) {
-      this.emitError({
-        code: 'not-loaded',
-        message: `El archivo de "${track.title}" no está disponible.`,
-        trackId: track.id,
-        timestamp: Date.now()
-      })
-      return
-    }
-    if (!buffer) return
     const source = this.startSource(track, buffer, offsetSeconds, this.volume, false)
     this.current = source
     this.lastTrack = track
     this.pausedPosition = offsetSeconds
-    this.setStatus('playing')
+    this.syncStatus()
     this.emit('track-started', {
       trackId: track.id,
       timestamp: Date.now(),
@@ -174,143 +133,118 @@ export class AudioEngine {
   pause(): void {
     if (this.disposed || !this.current) return
     this.pausedPosition = this.positionOf(this.current)
-    this.clearCrossfade()
-    this.stopSource(this.current)
-    this.current = null
-    this.setStatus('paused')
+    this.cancelCrossfade()
+    this.stopCurrent()
+    this.syncStatus()
   }
 
   async resume(): Promise<void> {
-    if (this.disposed || !this.lastTrack) return
-    if (this.currentStatus === 'playing' || this.currentStatus === 'crossfading') return
+    if (this.disposed || !this.lastTrack || this.currentStatus !== 'paused') return
     await this.play(this.lastTrack, this.pausedPosition)
   }
 
   stop(): void {
     if (this.disposed) return
+    this.cancelCrossfade()
     this.stopCurrent()
-    this.clearCrossfade()
-    this.stopLive()
+    this.queue = []
+    this.lastTrack = null
     this.pausedPosition = 0
+    this.stopLive('stop')
     this.setStatus('idle')
   }
 
   async next(): Promise<void> {
     if (this.disposed || this.queue.length === 0) return
-    const index = this.currentTrackId ? this.queue.indexOf(this.currentTrackId) : -1
+    const activeTrack = this.current?.track ?? this.lastTrack
+    const index = activeTrack ? this.queue.indexOf(activeTrack.id) : -1
     const nextId = this.queue[(index + 1) % this.queue.length]
     const track = this.tracks.get(nextId)
     if (!track) return
-    if (index === this.queue.length - 1 && this.currentTrack?.loop) {
+    if (activeTrack?.loop && index === this.queue.length - 1) {
       await this.play(track, 0)
       return
     }
-    await this.crossfadeTo(track, this.crossfadeSeconds)
+    await this.crossfadeTo(track)
   }
 
-  async crossfadeTo(track: AudioTrack, durationSeconds = 3): Promise<void> {
+  async crossfadeTo(track: AudioTrack, durationSeconds?: number): Promise<void> {
     if (this.disposed) return
-    const ctx = this.ensureContext()
-    await this.load(track)
-    const buffer = this.buffers.get(track.id)
-    if (!buffer && !this.failedLoads.has(track.id)) {
-      this.emitError({
-        code: 'not-loaded',
-        message: `El archivo de "${track.title}" no está disponible.`,
-        trackId: track.id,
-        timestamp: Date.now()
-      })
+    const buffer = await this.loadTrack(track, undefined, true)
+    if (!buffer) {
+      this.emitError('not-loaded', `El archivo de "${track.title}" no está disponible.`, track.id)
       return
     }
-    if (!buffer) return
     if (!this.current) {
       await this.play(track, 0)
       return
     }
 
+    this.cancelCrossfade()
+    const ctx = this.ensureContext()
     const now = ctx.currentTime
+    const duration = Math.max(0, durationSeconds ?? this.crossfadeSeconds)
     const from = this.current
-    const startsAt = now
-    const endsAt = now + Math.max(0, durationSeconds)
-    const to = this.startSource(track, buffer, 0, 0, false, startsAt)
-    rampGain(from.gain.gain, this.volume, 0, startsAt, endsAt)
-    rampGain(to.gain.gain, 0, this.volume, startsAt, endsAt)
+    const endsAt = now + duration
+    const to = this.startSource(track, buffer, 0, 0, false, now)
+    rampGain(from.gain.gain, this.volume, 0, now, endsAt)
+    rampGain(to.gain.gain, 0, this.volume, now, endsAt)
 
-    this.crossfade = {
-      from,
-      to,
-      startsAt,
-      endsAt,
-      durationSeconds,
-      fromTrackId: from.track.id,
-      toTrackId: track.id
-    }
+    this.crossfade = { from, to }
     this.current = to
-    this.setStatus('crossfading')
+    this.lastTrack = track
+    this.pausedPosition = 0
+    this.syncStatus()
+    this.scheduleEnd(track, buffer.duration, 0)
     const started: CrossfadeStartedEvent = {
       from: from.track.id,
       to: track.id,
-      durationSeconds,
-      startsAt,
+      durationSeconds: duration,
+      startsAt: now,
       timestamp: Date.now()
     }
     this.emit('crossfade-started', started)
 
-    const timeoutMs = Math.max(0, endsAt - now) * 1000
     this.schedule(() => {
       if (this.disposed || this.crossfade?.to !== to) return
       const ended: TrackEvent = {
         trackId: from.track.id,
         timestamp: Date.now(),
-        positionSeconds: this.bufferDuration(from)
+        positionSeconds: this.positionOf(from, endsAt)
       }
       this.emit('track-ended', ended)
-      this.stopSource(from)
       this.crossfade = null
+      this.stopSource(from)
       const completed: CrossfadeCompletedEvent = {
         from: from.track.id,
         to: track.id,
-        durationSeconds,
+        durationSeconds: duration,
         timestamp: Date.now()
       }
       this.emit('crossfade-completed', completed)
-      this.setStatus('playing')
-    }, timeoutMs)
+      this.syncStatus()
+    }, duration * 1000)
   }
 
   async playOneShot(track: AudioTrack): Promise<void> {
     if (this.disposed) return
-    await this.load(track)
-    const buffer = this.buffers.get(track.id)
-    if (!buffer && !this.failedLoads.has(track.id)) {
-      this.emitError({
-        code: 'not-loaded',
-        message: `El archivo de "${track.title}" no está disponible.`,
-        trackId: track.id,
-        timestamp: Date.now()
-      })
+    const buffer = await this.loadTrack(track, undefined, false)
+    if (!buffer) {
+      this.emitError('not-loaded', `El archivo de "${track.title}" no está disponible.`, track.id)
       return
     }
-    if (!buffer) return
     const source = this.startSource(track, buffer, 0, this.volume, false)
     source.source.onended = () => this.stopSource(source)
   }
 
   async startLive(track: AudioTrack): Promise<void> {
     if (this.disposed) return
-    await this.load(track)
-    const buffer = this.buffers.get(track.id)
-    if (!buffer && !this.failedLoads.has(track.id)) {
-      this.emitError({
-        code: 'not-loaded',
-        message: `El archivo de "${track.title}" no está disponible.`,
-        trackId: track.id,
-        timestamp: Date.now()
-      })
+    const buffer = await this.loadTrack(track, undefined, false)
+    if (!buffer) {
+      this.emitError('not-loaded', `El archivo de "${track.title}" no está disponible.`, track.id)
       return
     }
-    if (!buffer) return
-    this.stopLive()
+    this.stopLive('stop')
     this.liveSource = this.startSource(track, buffer, 0, this.volume, true)
     this.setStatus('live')
     const event: LiveStartedEvent = { track: track.id, timestamp: Date.now() }
@@ -322,16 +256,19 @@ export class AudioEngine {
     const trackId = this.liveSource.track.id
     this.stopSource(this.liveSource)
     this.liveSource = null
-    if (this.currentStatus === 'live') this.setStatus('idle')
+    this.syncStatus()
     const event: LiveEndedEvent = { track: trackId, reason, timestamp: Date.now() }
     this.emit('live-ended', event)
   }
 
   setVolume(value: number): void {
-    if (this.disposed) return
-    this.volume = Math.min(1, Math.max(0, value))
-    const ctx = this.ensureContext()
-    this.master?.gain.setValueAtTime(this.volume, ctx.currentTime)
+    if (this.disposed || !Number.isFinite(value)) return
+    const nextVolume = Math.min(1, Math.max(0, value))
+    if (nextVolume === this.volume) return
+    this.volume = nextVolume
+    if (this.ctx && this.master) {
+      this.master.gain.setValueAtTime(this.volume, this.ctx.currentTime)
+    }
     this.emitState()
   }
 
@@ -348,14 +285,16 @@ export class AudioEngine {
 
   dispose(): void {
     if (this.disposed) return
-    this.stopLive('dispose')
+    this.cancelCrossfade()
     this.stopCurrent()
-    this.clearCrossfade()
+    this.queue = []
+    this.lastTrack = null
+    this.pausedPosition = 0
+    this.stopLive('dispose')
     this.timers.forEach((timer) => clearTimeout(timer))
     this.timers.clear()
     this.buffers.clear()
     this.tracks.clear()
-    this.queue = []
     void this.ctx?.close()
     this.ctx = null
     this.master = null
@@ -382,6 +321,37 @@ export class AudioEngine {
     return this.ctx
   }
 
+  private async loadTrack(
+    track: AudioTrack,
+    data: Uint8Array | undefined,
+    enqueue: boolean
+  ): Promise<AudioBuffer | null> {
+    if (this.disposed) return null
+    const ctx = this.ensureContext()
+    this.tracks.set(track.id, track)
+    if (enqueue && !this.queue.includes(track.id)) this.queue.push(track.id)
+
+    const cached = this.buffers.get(track.id)
+    if (cached) return cached
+    if (!data) return null
+
+    this.setStatus('loading')
+    try {
+      const copy = new Uint8Array(data)
+      const buffer = await ctx.decodeAudioData(copy.buffer as ArrayBuffer)
+      if (this.disposed) return null
+      this.buffers.set(track.id, buffer)
+      this.syncStatus()
+      return buffer
+    } catch {
+      if (!this.disposed) {
+        this.emitError('load-failed', `No se pudo cargar "${track.title}".`, track.id)
+        this.syncStatus()
+      }
+      return null
+    }
+  }
+
   private startSource(
     track: AudioTrack,
     buffer: AudioBuffer,
@@ -394,16 +364,22 @@ export class AudioEngine {
     const source = ctx.createBufferSource()
     const gain = ctx.createGain()
     source.buffer = buffer
-    source.loop = loop || Boolean(track.loop)
+    source.loop = loop
     gain.gain.value = gainValue
     source.connect(gain)
     gain.connect(this.master ?? ctx.destination)
     const startedAt = when ?? ctx.currentTime
     source.start(startedAt, Math.min(offsetSeconds, buffer.duration))
-    return { source, gain, buffer, track, startedAt, offsetSeconds }
+    return { source, gain, buffer, track, startedAt, offsetSeconds, endTimer: null }
   }
 
   private stopSource(source: PlayingSource): void {
+    if (source.endTimer) {
+      clearTimeout(source.endTimer)
+      this.timers.delete(source.endTimer)
+      source.endTimer = null
+    }
+    source.source.onended = null
     try {
       source.source.stop()
     } catch {
@@ -419,30 +395,42 @@ export class AudioEngine {
     this.current = null
   }
 
-  private clearCrossfade(): void {
+  private cancelCrossfade(): void {
+    const active = this.crossfade
     this.crossfade = null
+    if (active && active.from !== this.current) {
+      this.stopSource(active.from)
+    }
   }
 
   private scheduleEnd(track: AudioTrack, duration: number, offset: number): void {
+    const source = this.current
+    if (!source || source.track.id !== track.id) return
     const remaining = Math.max(0, duration - offset)
-    this.schedule(() => {
-      if (this.disposed || this.current?.track.id !== track.id) return
+    source.endTimer = this.schedule(() => {
+      source.endTimer = null
+      if (this.disposed || this.current !== source) return
+      this.current = null
+      this.stopSource(source)
+
       const event: TrackEvent = {
         trackId: track.id,
         timestamp: Date.now(),
         positionSeconds: duration
       }
       this.emit('track-ended', event)
-      this.current = null
+
       if (track.loop) {
         void this.play(track, 0)
       } else {
-        this.setStatus('idle')
+        this.lastTrack = null
+        this.pausedPosition = 0
+        this.syncStatus()
       }
     }, remaining * 1000)
   }
 
-  private schedule(callback: () => void, delayMs: number): void {
+  private schedule(callback: () => void, delayMs: number): ReturnType<typeof setTimeout> {
     const timer = setTimeout(
       () => {
         this.timers.delete(timer)
@@ -451,39 +439,32 @@ export class AudioEngine {
       Math.max(0, delayMs)
     )
     this.timers.add(timer)
+    return timer
   }
 
-  private positionOf(source: PlayingSource): number {
+  private positionOf(source: PlayingSource, at = this.getNow()): number {
     return Math.min(
-      this.bufferDuration(source),
-      source.offsetSeconds + Math.max(0, this.getNow() - source.startedAt)
+      source.buffer.duration,
+      source.offsetSeconds + Math.max(0, at - source.startedAt)
     )
   }
 
-  private bufferDuration(source: PlayingSource): number {
-    return source.buffer.duration
+  private syncStatus(): void {
+    let status: AudioEngineState['status']
+    if (this.liveSource) status = 'live'
+    else if (this.crossfade) status = 'crossfading'
+    else if (this.current) status = 'playing'
+    else if (this.lastTrack) status = 'paused'
+    else status = 'idle'
+    this.setStatus(status)
   }
 
   private get positionSeconds(): number {
     return this.current ? this.positionOf(this.current) : this.pausedPosition
   }
 
-  private get currentTrack(): AudioTrack | null {
-    return this.current?.track ?? null
-  }
-
   private get currentTrackId(): string | null {
-    return this.current?.track.id ?? null
-  }
-
-  private restoreStatusAfterLoad(): void {
-    if (this.disposed) return
-    if (this.liveSource) this.currentStatus = 'live'
-    else if (this.crossfade) this.currentStatus = 'crossfading'
-    else if (this.current) this.currentStatus = 'playing'
-    else if (this.pausedPosition > 0) this.currentStatus = 'paused'
-    else this.currentStatus = 'idle'
-    this.emitState()
+    return this.current?.track.id ?? this.lastTrack?.id ?? null
   }
 
   private setStatus(status: AudioEngineState['status']): void {
@@ -496,17 +477,15 @@ export class AudioEngine {
     this.emit('state-changed', this.getState())
   }
 
-  private emitError(event: AudioErrorEvent): void {
-    this.emit('error', event)
+  private emitError(code: AudioErrorEvent['code'], message: string, trackId?: string): void {
+    this.emit('error', { code, message, trackId, timestamp: Date.now() })
   }
 
   private emit<K extends keyof AudioEngineEventMap>(
     event: K,
     payload: AudioEngineEventMap[K]
   ): void {
-    this.listeners[event]?.forEach((listener) => {
-      ;(listener as Listener<K>)(payload)
-    })
+    this.listeners.get(event)?.forEach((listener) => listener(payload))
   }
 }
 

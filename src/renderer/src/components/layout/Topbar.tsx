@@ -1,4 +1,4 @@
-import { formatClock } from '@shared/utils/format'
+import { formatClock, formatDateLabel } from '@shared/utils/format'
 import { useClock } from '../../hooks/useClock'
 import { StatusBadge } from '../ui/StatusBadge'
 
@@ -9,11 +9,6 @@ interface TopbarProps {
 
 export function Topbar({ title, description }: TopbarProps) {
   const now = useClock()
-  const dateLabel = new Intl.DateTimeFormat('es-VE', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long'
-  }).format(now)
 
   return (
     <header className="topbar">
@@ -24,7 +19,7 @@ export function Topbar({ title, description }: TopbarProps) {
 
       <div className="topbar__meta">
         <div className="topbar__clock">
-          <span>{dateLabel}</span>
+          <span>{formatDateLabel(now)}</span>
           <strong>{formatClock(now)}</strong>
         </div>
         <StatusBadge tone="neutral">

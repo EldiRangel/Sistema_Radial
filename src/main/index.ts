@@ -17,9 +17,20 @@ const AUDIO_MIME_TYPES: Record<string, string> = {
   '.m4a': 'audio/mp4'
 }
 
+function openExternalUrl(url: string): void {
+  try {
+    const { protocol } = new URL(url)
+    if (protocol === 'http:' || protocol === 'https:') {
+      void shell.openExternal(url)
+    }
+  } catch {
+    // URLs mal formadas se ignoran.
+  }
+}
+
 function resolveMediaPath(storageKey: string): string {
   const key = storageKey.trim().replace(/\\/g, '/')
-  if (!key || key.startsWith('/') || /^[a-zA-Z]:/.test(key) || isAbsolute(key)) {
+  if (!key || isAbsolute(key) || /^[a-zA-Z]:/.test(key)) {
     throw new Error('Clave de archivo no válida.')
   }
   const segments = key.split('/').filter(Boolean)
@@ -61,7 +72,7 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    openExternalUrl(url)
     return { action: 'deny' }
   })
 

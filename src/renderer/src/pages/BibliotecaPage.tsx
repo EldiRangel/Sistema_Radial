@@ -1,22 +1,34 @@
 import { AlertTriangle, Clock3, Filter, Music2, Search, Upload } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { formatDuration } from '@shared/utils/format'
 import { EmptyState } from '../components/ui/EmptyState'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Panel } from '../components/ui/Panel'
 import { StatCard } from '../components/ui/StatCard'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { getLibraryStats, LIBRARY_MOCK } from '../mocks/library'
+import type { MockAudioItem } from '../mocks/library'
 
-const TYPE_LABELS: Record<string, string> = {
+type StatusFilter = 'todos' | MockAudioItem['status']
+
+const TYPE_LABELS: Record<MockAudioItem['type'], string> = {
   cancion: 'Canción',
   jingle: 'Jingle',
   cuna: 'Cuña',
   promo: 'Promo'
 }
 
+const STATUS_META: Record<MockAudioItem['status'], { label: string; tone: 'success' | 'danger' }> =
+  {
+    disponible: { label: 'Disponible', tone: 'success' },
+    faltante: { label: 'Faltante', tone: 'danger' }
+  }
+
+const LIBRARY_STATS = getLibraryStats(LIBRARY_MOCK)
+
 export function BibliotecaPage() {
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<'todos' | 'disponible' | 'faltante'>('todos')
+  const [filter, setFilter] = useState<StatusFilter>('todos')
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -30,8 +42,6 @@ export function BibliotecaPage() {
       return matchesQuery && matchesFilter
     })
   }, [query, filter])
-
-  const stats = getLibraryStats(LIBRARY_MOCK)
 
   return (
     <section className="page">
@@ -50,19 +60,19 @@ export function BibliotecaPage() {
       <div className="stats-grid stats-grid--three">
         <StatCard
           label="Audios"
-          value={String(stats.total)}
+          value={String(LIBRARY_STATS.total)}
           hint="Pistas, cuñas y jingles"
           icon={Music2}
         />
         <StatCard
           label="Duración total"
-          value={stats.duration}
-          hint="Horas de contenido"
+          value={LIBRARY_STATS.duration}
+          hint="Contenido disponible"
           icon={Clock3}
         />
         <StatCard
           label="Archivos faltantes"
-          value={String(stats.missing)}
+          value={String(LIBRARY_STATS.missing)}
           hint="Requieren atención"
           icon={AlertTriangle}
         />
@@ -82,7 +92,7 @@ export function BibliotecaPage() {
           </label>
           <label className="filter-field" aria-label="Filtrar por estado">
             <Filter size={16} />
-            <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
+            <select value={filter} onChange={(e) => setFilter(e.target.value as StatusFilter)}>
               <option value="todos">Todos</option>
               <option value="disponible">Disponibles</option>
               <option value="faltante">Faltantes</option>
@@ -101,11 +111,11 @@ export function BibliotecaPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Título</th>
-                  <th>Artista</th>
-                  <th>Tipo</th>
-                  <th>Duración</th>
-                  <th>Estado</th>
+                  <th scope="col">Título</th>
+                  <th scope="col">Artista</th>
+                  <th scope="col">Tipo</th>
+                  <th scope="col">Duración</th>
+                  <th scope="col">Estado</th>
                 </tr>
               </thead>
               <tbody>
@@ -119,10 +129,10 @@ export function BibliotecaPage() {
                     </td>
                     <td>{item.artist}</td>
                     <td>{TYPE_LABELS[item.type]}</td>
-                    <td className="table-mono">{item.duration}</td>
+                    <td className="table-mono">{formatDuration(item.durationSeconds * 1000)}</td>
                     <td>
-                      <StatusBadge tone={item.status === 'disponible' ? 'success' : 'danger'}>
-                        {item.status === 'disponible' ? 'Disponible' : 'Faltante'}
+                      <StatusBadge tone={STATUS_META[item.status].tone}>
+                        {STATUS_META[item.status].label}
                       </StatusBadge>
                     </td>
                   </tr>

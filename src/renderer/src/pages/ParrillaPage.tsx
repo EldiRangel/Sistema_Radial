@@ -1,32 +1,28 @@
 import { CalendarDays, CalendarPlus, CheckCircle2, LayoutGrid, ShieldAlert } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { EmptyState } from '../components/ui/EmptyState'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Panel } from '../components/ui/Panel'
 import { StatCard } from '../components/ui/StatCard'
 import { StatusBadge } from '../components/ui/StatusBadge'
-import { getScheduleStats, SCHEDULE_MOCK, WEEK_DAYS } from '../mocks/schedule'
+import { getScheduleStats, getWeekDates, SCHEDULE_MOCK, WEEK_DAYS } from '../mocks/schedule'
+import type { MockScheduleBlock, WeekDay } from '../mocks/schedule'
 
-const STATUS_TONE = {
-  publicado: 'success',
-  borrador: 'warning',
-  conflicto: 'danger'
-} as const
+const STATUS_META: Record<
+  MockScheduleBlock['status'],
+  { label: string; tone: 'success' | 'warning' | 'danger' }
+> = {
+  publicado: { label: 'Publicado', tone: 'success' },
+  borrador: { label: 'Borrador', tone: 'warning' },
+  conflicto: { label: 'Conflicto', tone: 'danger' }
+}
 
-const STATUS_LABEL = {
-  publicado: 'Publicado',
-  borrador: 'Borrador',
-  conflicto: 'Conflicto'
-} as const
+const SCHEDULE_STATS = getScheduleStats(SCHEDULE_MOCK)
 
 export function ParrillaPage() {
-  const [activeDay, setActiveDay] = useState<(typeof WEEK_DAYS)[number]>('Lun')
-
-  const stats = getScheduleStats(SCHEDULE_MOCK)
-  const dayBlocks = useMemo(
-    () => SCHEDULE_MOCK.filter((block) => block.day === activeDay),
-    [activeDay]
-  )
+  const [activeDay, setActiveDay] = useState<WeekDay>('Lun')
+  const dayBlocks = SCHEDULE_MOCK.filter((block) => block.day === activeDay)
+  const weekDates = getWeekDates()
 
   return (
     <section className="page">
@@ -45,19 +41,19 @@ export function ParrillaPage() {
       <div className="stats-grid stats-grid--three">
         <StatCard
           label="Bloques"
-          value={String(stats.total)}
+          value={String(SCHEDULE_STATS.total)}
           hint="En la semana actual"
           icon={LayoutGrid}
         />
         <StatCard
           label="Publicados"
-          value={String(stats.published)}
+          value={String(SCHEDULE_STATS.published)}
           hint="Listos para emitir"
           icon={CheckCircle2}
         />
         <StatCard
           label="Conflictos"
-          value={String(stats.conflicts)}
+          value={String(SCHEDULE_STATS.conflicts)}
           hint="Solapamientos o huecos"
           icon={ShieldAlert}
         />
@@ -74,7 +70,7 @@ export function ParrillaPage() {
               aria-pressed={activeDay === day}
             >
               <span>{day}</span>
-              <strong>{17 + index}</strong>
+              <strong>{weekDates[index]}</strong>
             </button>
           ))}
         </div>
@@ -96,8 +92,8 @@ export function ParrillaPage() {
                   <h3>{block.title}</h3>
                   <p>{block.items} elementos programados</p>
                 </div>
-                <StatusBadge tone={STATUS_TONE[block.status]}>
-                  {STATUS_LABEL[block.status]}
+                <StatusBadge tone={STATUS_META[block.status].tone}>
+                  {STATUS_META[block.status].label}
                 </StatusBadge>
               </article>
             ))}

@@ -1,11 +1,10 @@
-export interface MockAudioItem {
-  id: string
-  title: string
+import type { AudioTrack } from '@shared/types/audio'
+import { formatDuration } from '@shared/utils/format'
+
+export interface MockAudioItem extends AudioTrack {
   artist: string
   genre: string
-  duration: string
   type: 'cancion' | 'jingle' | 'cuna' | 'promo'
-  storageKey: string
   status: 'disponible' | 'faltante'
 }
 
@@ -15,7 +14,7 @@ export const LIBRARY_MOCK: MockAudioItem[] = [
     title: 'Apertura Mañana RadioFlow',
     artist: 'Producción',
     genre: 'Institucional',
-    duration: '0:12',
+    durationSeconds: 12,
     type: 'jingle',
     storageKey: 'jingles/apertura-manana.wav',
     status: 'disponible'
@@ -25,7 +24,7 @@ export const LIBRARY_MOCK: MockAudioItem[] = [
     title: 'Café con Noticias - Entrada',
     artist: 'Equipo Noticias',
     genre: 'Noticiero',
-    duration: '0:08',
+    durationSeconds: 8,
     type: 'jingle',
     storageKey: 'jingles/cafe-noticias.wav',
     status: 'disponible'
@@ -35,7 +34,7 @@ export const LIBRARY_MOCK: MockAudioItem[] = [
     title: 'Promo Supermercado Central',
     artist: 'Comercial',
     genre: 'Publicidad',
-    duration: '0:30',
+    durationSeconds: 30,
     type: 'cuna',
     storageKey: 'cunas/supermercado-central.wav',
     status: 'disponible'
@@ -45,7 +44,7 @@ export const LIBRARY_MOCK: MockAudioItem[] = [
     title: 'Luz de Ciudad',
     artist: 'Banda Horizonte',
     genre: 'Pop',
-    duration: '3:42',
+    durationSeconds: 222,
     type: 'cancion',
     storageKey: 'musica/luz-de-ciudad.wav',
     status: 'disponible'
@@ -55,7 +54,7 @@ export const LIBRARY_MOCK: MockAudioItem[] = [
     title: 'Promo Fin de Semana',
     artist: 'Producción',
     genre: 'Promoción',
-    duration: '0:20',
+    durationSeconds: 20,
     type: 'promo',
     storageKey: 'promos/fin-de-semana.wav',
     status: 'faltante'
@@ -63,10 +62,11 @@ export const LIBRARY_MOCK: MockAudioItem[] = [
 ]
 
 export function getLibraryStats(items: MockAudioItem[]) {
+  const totalSeconds = items.reduce((total, item) => total + item.durationSeconds, 0)
   const missing = items.filter((item) => item.status === 'faltante').length
   return {
     total: items.length,
     missing,
-    duration: '4:52'
+    duration: formatDuration(totalSeconds * 1000)
   }
 }

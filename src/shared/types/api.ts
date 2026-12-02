@@ -1,10 +1,10 @@
+import type { LoadAudioFileResult } from './audio'
+
 export interface AppInfo {
   version: string
   platform: string
   isPackaged: boolean
 }
-
-import type { LoadAudioFileResult } from './audio'
 
 export interface RadioFlowApi {
   app: {

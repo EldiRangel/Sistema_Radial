@@ -1,14 +1,16 @@
+export const WEEK_DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const
+
+export type WeekDay = (typeof WEEK_DAYS)[number]
+
 export interface MockScheduleBlock {
   id: string
-  day: string
+  day: WeekDay
   start: string
   end: string
   title: string
   items: number
   status: 'publicado' | 'borrador' | 'conflicto'
 }
-
-export const WEEK_DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const
 
 export const SCHEDULE_MOCK: MockScheduleBlock[] = [
   {
@@ -49,10 +51,28 @@ export const SCHEDULE_MOCK: MockScheduleBlock[] = [
   }
 ]
 
+/** Fechas (día del mes) de la semana actual, de lunes a domingo. */
+export function getWeekDates(reference = new Date()): number[] {
+  const monday = new Date(reference)
+  const offset = monday.getDay() === 0 ? -6 : 1 - monday.getDay()
+  monday.setDate(monday.getDate() + offset)
+  monday.setHours(0, 0, 0, 0)
+
+  return WEEK_DAYS.map((_, index) => {
+    const date = new Date(monday)
+    date.setDate(monday.getDate() + index)
+    return date.getDate()
+  })
+}
+
 export function getScheduleStats(blocks: MockScheduleBlock[]) {
-  return {
-    total: blocks.length,
-    published: blocks.filter((b) => b.status === 'publicado').length,
-    conflicts: blocks.filter((b) => b.status === 'conflicto').length
+  let published = 0
+  let conflicts = 0
+
+  for (const block of blocks) {
+    if (block.status === 'publicado') published += 1
+    if (block.status === 'conflicto') conflicts += 1
   }
+
+  return { total: blocks.length, published, conflicts }
 }

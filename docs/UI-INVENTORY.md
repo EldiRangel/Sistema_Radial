@@ -27,7 +27,7 @@
 
 - `components/layout/AppLayout.tsx`: contenedor principal; incluye `Sidebar` y `Topbar`; renderiza `<Outlet />`.
 - `components/layout/Sidebar.tsx`: navegación lateral (rutas y etiquetas).
-- `components/layout/Topbar.tsx`: barra superior (marca/estado según implementación actual).
+- `components/layout/Topbar.tsx`: barra superior con fecha, reloj y estado de emisión.
 
 ## Componentes UI reutilizables (`components/ui/`)
 
@@ -43,26 +43,29 @@
 
 | Hook | Uso |
 | --- | --- |
-| `useAppInfo` | Lee `window.radioflow.app.getInfo()` (vía IPC) y expone estado de carga/error. |
-| `useClock` | Reloj/fecha en UI (según implementación). |
+| `useAppInfo` | Consulta `window.radioflow.app.getInfo()` (vía IPC) y devuelve `AppInfo \| null` mientras carga o si falla. |
+| `useClock` | Devuelve la hora actual y se actualiza cada segundo para el reloj del `Topbar`. |
 
 ## Cliente IPC (renderer)
 
-- Tipado en `src/shared/types/api.ts` (`RadioFlowApi`, `AppInfo`, `LoadAudioFileResult`).
+- Tipado en `src/shared/types/api.ts` (`RadioFlowApi`, `AppInfo`) y `src/shared/types/audio.ts` (`AudioTrack`, `LoadAudioFileResult`, eventos).
 - Canales en `src/shared/constants/index.ts` (`IPC_CHANNELS`).
 - Exposición en preload: `window.radioflow` (`src/preload/index.ts`).
 - Uso actual: `useAppInfo` consume `app.getInfo`. Carga de audio: `window.radioflow.audio.loadFile(storageKey)` disponible para capas superiores.
 
 ## Datos mock (estado actual)
 
-- `BibliotecaPage`: KPIs en cero y `EmptyState`; controles de búsqueda/filtros deshabilitados (pendiente conexión a datos reales).
-- `ParrillaPage`: franja semanal estática y `EmptyState`; botones deshabilitados.
+- `src/renderer/src/mocks/library.ts`: 5 audios tipados (`MockAudioItem extends AudioTrack`), con `durationSeconds` y estado disponible/faltante.
+- `src/renderer/src/mocks/schedule.ts`: bloques semanales tipados, fechas de la semana actual (`getWeekDates`) y estadísticas.
+- `BibliotecaPage`: tabla mock con búsqueda por título/artista/género y filtro por estado; KPIs calculados desde los datos.
+- `ParrillaPage`: franja semanal interactiva por día y listado de bloques con estado; KPIs calculados desde los datos.
 - `CabinaPage`: placeholder sin motor conectado (controles deshabilitados).
-- `CampanasPage`, `ReportesPage`, `ConfiguracionPage`: contenido placeholder según implementación vigente.
+- `CampanasPage`, `ReportesPage`: contenido placeholder; `ConfiguracionPage` muestra datos de la app vía IPC.
 
-## Tests E2E
+## Tests
 
-- `tests/e2e/app.spec.ts`: abre app Electron, verifica título y navegación entre todas las secciones (Cabina → Biblioteca → Parrilla → Campañas → Reportes → Configuración → Cabina).
+- Unitarios (`tests/unit/`): formato, motor de audio y cálculos de los mocks.
+- E2E (`tests/e2e/app.spec.ts`): abre Electron, verifica título, navegación entre todas las secciones y las interacciones mock de Biblioteca (búsqueda/filtro) y Parrilla (cambio de día).
 
 ## Pendientes (no hacer ahora)
 

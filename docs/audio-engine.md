@@ -49,7 +49,7 @@ Tipos públicos: `AudioTrack`, `AudioEngineState`, `AudioEngineEventMap`.
 | `crossfade-completed` | `{ from, to, durationSeconds }` | Termina una transición. |
 | `live-started` | `{ track }` | Arranca el loop en vivo. |
 | `live-ended` | `{ track, reason }` | Se detiene el loop en vivo. |
-| `error` | `{ code, message, trackId?, cause? }` | Falló decode, archivo faltante o contexto no disponible. |
+| `error` | `{ code, message, trackId? }` | Falló decode, archivo faltante o contexto no disponible. |
 | `state-changed` | `AudioEngineState` | Cambió cualquier estado observable. |
 
 Todos los eventos incluyen `timestamp` (epoch ms) para el `play_log` de Urdaneta. `reason` en `live-ended` es `stop`, `error` o `dispose`.
@@ -82,8 +82,8 @@ Todos los eventos incluyen `timestamp` (epoch ms) para el `play_log` de Urdaneta
 ## Errores
 
 - Un archivo faltante o un decode fallido emiten `error` con `code = 'load-failed'` y no lanzan excepción hacia la UI. La aplicación sigue funcionando.
-- Un `play()` sobre un track con load fallido emite `error` con `code = 'not-loaded'` y deja el estado en `idle` o `paused` según corresponda.
-- `contextUnavailable` (por falta de soporte) emite `error` con `code = 'context-unavailable'` y el motor queda inutilizable pero la app no se cae.
+- Un `play()` sobre un track no cargado o con load fallido emite `error` con `code = 'not-loaded'` y conserva la reproducción actual (si la hay).
+- `context-unavailable` (por falta de soporte) emite `error` con `code = 'context-unavailable'` y el motor queda inutilizable pero la app no se cae.
 
 ## Límites del alcance actual
 

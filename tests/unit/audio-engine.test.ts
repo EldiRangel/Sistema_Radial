@@ -142,6 +142,7 @@ describe('AudioEngine', () => {
     engine.pause()
     expect(engine.getState().status).toBe('paused')
     expect(engine.getState().positionSeconds).toBeCloseTo(4)
+    expect(engine.getState().currentTrackId).toBe('a')
     expect(context.sources[0]?.stopped).toBe(true)
 
     await engine.resume()
@@ -149,6 +150,22 @@ describe('AudioEngine', () => {
     expect(context.sources[1]?.starts[0]?.offset).toBeCloseTo(4)
     expect(engine.getState().status).toBe('playing')
     expect(engine.getState().currentTrackId).toBe('a')
+  })
+
+  it('pausa en la posición cero y puede reanudar', async () => {
+    await engine.load(trackA, bytes)
+    await engine.play(trackA)
+
+    engine.pause()
+
+    expect(engine.getState().status).toBe('paused')
+    expect(engine.getState().positionSeconds).toBe(0)
+    expect(engine.getState().currentTrackId).toBe('a')
+
+    await engine.resume()
+
+    expect(engine.getState().status).toBe('playing')
+    expect(context.sources[1]?.starts[0]?.offset).toBe(0)
   })
 
   it('encola pistas y aplica crossfade con ganancias opuestas', async () => {
@@ -178,6 +195,10 @@ describe('AudioEngine', () => {
     expect(completed).toEqual(['b'])
     expect(ended).toEqual(['a'])
     expect(engine.getState().status).toBe('playing')
+
+    vi.advanceTimersByTime(57_000)
+    expect(ended).toEqual(['a', 'b'])
+    expect(engine.getState().status).toBe('idle')
   })
 
   it('elige la siguiente pista de la cola de forma circular', async () => {
@@ -219,9 +240,99 @@ describe('AudioEngine', () => {
     await Promise.resolve()
 
     expect(context.sources.length).toBe(2)
+    expect(context.sources[0]?.stopped).toBe(true)
     expect(context.sources[1]?.buffer).toBe(context.sources[0]?.buffer)
     engine.dispose()
     expect(engine.getState().status).toBe('idle')
     expect(engine.getState().queue).toEqual([])
+  })
+
+  it('descarta el temporizador de fin de una reproducción anterior', async () => {
+    await engine.load(trackA, bytes)
+    await engine.play(trackA)
+
+    clock.now = 30
+    vi.advanceTimersByTime(30_000)
+    engine.stop()
+    await engine.play(trackA)
+
+    vi.advanceTimersByTime(30_000)
+
+    expect(engine.getState().status).toBe('playing')
+    expect(engine.getState().currentTrackId).toBe('a')
+
+    vi.advanceTimersByTime(30_000)
+
+    expect(engine.getState().status).toBe('idle')
+  })
+
+  it('detiene las dos fuentes al pausar durante un crossfade y reanuda la entrante', async () => {
+    await engine.load(trackA, bytes)
+    await engine.load(trackB, bytes)
+    await engine.play(trackA)
+    await engine.crossfadeTo(trackB)
+
+    clock.now = 1
+    engine.pause()
+
+    expect(engine.getState().status).toBe('paused')
+    expect(context.sources[0]?.stopped).toBe(true)
+    expect(context.sources[1]?.stopped).toBe(true)
+
+    await engine.resume()
+
+    expect(context.sources[2]?.starts[0]?.offset).toBeCloseTo(1)
+    expect(engine.getState().currentTrackId).toBe('b')
+  })
+
+  it('continúa la cola desde la pista pausada, no desde la primera', async () => {
+    await engine.load(trackA, bytes)
+    await engine.load(trackB, bytes)
+    await engine.play(trackA)
+
+    clock.now = 2
+    engine.pause()
+    await engine.next()
+
+    expect(engine.getState().currentTrackId).toBe('b')
+  })
+
+  it('stop limpia la cola y evita reanudar una pista detenida', async () => {
+    await engine.load(trackA, bytes)
+    await engine.play(trackA)
+    engine.stop()
+
+    expect(engine.getState().queue).toEqual([])
+    expect(engine.getState().status).toBe('idle')
+
+    await engine.resume()
+    expect(engine.getState().currentTrackId).toBeNull()
+    expect(context.sources.length).toBe(1)
+  })
+
+  it('un one-shot no agrega la pista a la cola ni cambia la pista actual', async () => {
+    await engine.load(trackA, bytes)
+    await engine.play(trackA)
+    engine.stop()
+
+    await engine.playOneShot(trackA)
+
+    expect(engine.getState().queue).toEqual([])
+    expect(engine.getState().currentTrackId).toBeNull()
+    expect(context.sources.length).toBe(2)
+  })
+
+  it('stopLive devuelve el estado a la pista principal que seguía sonando', async () => {
+    await engine.load(trackA, bytes)
+    await engine.load(trackB, bytes)
+    await engine.play(trackA)
+    await engine.startLive(trackB)
+
+    expect(engine.getState().status).toBe('live')
+
+    engine.stopLive()
+
+    expect(engine.getState().status).toBe('playing')
+    expect(engine.getState().currentTrackId).toBe('a')
   })
 })
