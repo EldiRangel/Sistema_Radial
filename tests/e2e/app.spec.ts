@@ -32,9 +32,20 @@ test('abre en la cabina y navega entre las secciones', async () => {
 
   await page.getByRole('link', { name: /Biblioteca/ }).click()
   await expect(page.getByRole('heading', { name: 'Biblioteca multimedia' })).toBeVisible()
+  await expect(page.getByText('Apertura Mañana RadioFlow')).toBeVisible()
+  await page.getByLabel('Buscar audios').fill('Promo')
+  await expect(page.getByText('Promo Supermercado Central')).toBeVisible()
+  await expect(page.getByText('Apertura Mañana RadioFlow')).toHaveCount(0)
+  await page.getByLabel('Buscar audios').fill('')
+  await page.getByLabel('Filtrar por estado').selectOption('faltante')
+  await expect(page.getByText('Promo Fin de Semana')).toBeVisible()
+  await page.getByLabel('Filtrar por estado').selectOption('todos')
 
   await page.getByRole('link', { name: /Parrilla/ }).click()
   await expect(page.getByRole('heading', { name: 'Parrilla', exact: true })).toBeVisible()
+  await expect(page.getByText('Amanecer RadioFlow')).toBeVisible()
+  await page.getByRole('button', { name: /Mar/ }).click()
+  await expect(page.getByText('Tarde Musical')).toBeVisible()
 
   await page.getByRole('link', { name: /Campañas/ }).click()
   await expect(page.getByRole('heading', { name: 'Campañas y pauta' })).toBeVisible()
