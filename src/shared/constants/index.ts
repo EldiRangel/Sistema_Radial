@@ -7,5 +7,23 @@ export const IPC_CHANNELS = {
   },
   audio: {
     loadFile: 'audio:load-file'
+  },
+  media: {
+    list: 'media:list'
+  },
+  schedule: {
+    getPublished: 'schedule:get-published'
+  },
+  campaigns: {
+    list: 'campaigns:list'
+  },
+  reports: {
+    getSummary: 'reports:get-summary'
+  },
+  play: {
+    log: 'play:log'
+  },
+  settings: {
+    get: 'settings:get'
   }
 } as const

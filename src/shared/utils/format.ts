@@ -11,6 +11,19 @@ const dateFormatter = new Intl.DateTimeFormat('es-VE', {
   month: 'long'
 })
 
+const shortDateFormatter = new Intl.DateTimeFormat('es-VE', {
+  day: '2-digit',
+  month: 'short'
+})
+
+const dateTimeFormatter = new Intl.DateTimeFormat('es-VE', {
+  day: '2-digit',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false
+})
+
 export function formatDuration(milliseconds: number): string {
   if (!Number.isFinite(milliseconds) || milliseconds < 0) {
     return '00:00'
@@ -38,4 +51,18 @@ export function formatClock(date: Date): string {
 
 export function formatDateLabel(date: Date): string {
   return dateFormatter.format(date)
+}
+
+export function formatShortDate(epochMs: number): string {
+  if (!Number.isFinite(epochMs) || epochMs <= 0) {
+    return '—'
+  }
+  return shortDateFormatter.format(new Date(epochMs))
+}
+
+export function formatDateTime(epochMs: number): string {
+  if (!Number.isFinite(epochMs) || epochMs <= 0) {
+    return '—'
+  }
+  return dateTimeFormatter.format(new Date(epochMs))
 }

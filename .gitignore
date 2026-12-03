@@ -14,7 +14,8 @@ blob-report/
 .playwright/
 
 # Base de datos local y respaldos
-data/
+data/*
+!data/.gitkeep
 *.db
 *.db-wal
 *.db-shm

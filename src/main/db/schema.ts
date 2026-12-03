@@ -41,6 +41,13 @@ export const media = sqliteTable(
     genre: text('genre'),
     type: text('type', { enum: ['cancion', 'jingle', 'cuna', 'promo', 'noticia'] }).notNull(),
     durationMs: integer('duration_ms').notNull(),
+    // Puntos de entrada/salida y fades por elemento (0 = sin corte / sin fade).
+    cueInMs: integer('cue_in_ms').notNull().default(0),
+    cueOutMs: integer('cue_out_ms').notNull().default(0),
+    fadeInMs: integer('fade_in_ms').notNull().default(0),
+    fadeOutMs: integer('fade_out_ms').notNull().default(0),
+    // SHA-256 del archivo para detectar duplicados (RF-06).
+    fileHash: text('file_hash'),
     // Nombre relativo, ej. "jingles/welcome.wav". Nunca una ruta de Windows.
     storageKey: text('storage_key').notNull(),
     status: text('status', { enum: ['disponible', 'faltante'] })
@@ -51,18 +58,23 @@ export const media = sqliteTable(
   (t) => [
     uniqueIndex('media_station_key_uq').on(t.stationId, t.storageKey),
     index('media_station_title_idx').on(t.stationId, t.title),
-    index('media_type_idx').on(t.type)
+    index('media_type_idx').on(t.type),
+    index('media_station_hash_idx').on(t.stationId, t.fileHash)
   ]
 )
 
-export const programs = sqliteTable('programs', {
-  id: integer('id').primaryKey({ autoIncrement: true }),
-  stationId: integer('station_id')
-    .notNull()
-    .references(() => stations.id),
-  name: text('name').notNull(),
-  description: text('description')
-})
+export const programs = sqliteTable(
+  'programs',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    stationId: integer('station_id')
+      .notNull()
+      .references(() => stations.id),
+    name: text('name').notNull(),
+    description: text('description')
+  },
+  (t) => [uniqueIndex('programs_station_name_uq').on(t.stationId, t.name)]
+)
 
 export const scheduleVersions = sqliteTable('schedule_versions', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -105,7 +117,10 @@ export const blockItems = sqliteTable(
     position: integer('position').notNull(),
     scheduledTime: text('scheduled_time') // "HH:MM", opcional
   },
-  (t) => [index('block_items_block_pos_idx').on(t.blockId, t.position)]
+  (t) => [
+    index('block_items_block_pos_idx').on(t.blockId, t.position),
+    uniqueIndex('block_items_block_pos_uq').on(t.blockId, t.position)
+  ]
 )
 
 export const playSessions = sqliteTable('play_sessions', {
@@ -159,4 +174,115 @@ export const settings = sqliteTable(
     value: text('value').notNull()
   },
   (t) => [uniqueIndex('settings_station_key_uq').on(t.stationId, t.key)]
+)
+
+// ---------- Comercial (RF-11, RF-12, RF-13, RF-23) ----------
+
+export const advertisers = sqliteTable(
+  'advertisers',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    stationId: integer('station_id')
+      .notNull()
+      .references(() => stations.id),
+    name: text('name').notNull(),
+    contact: text('contact'),
+    active: integer('active').notNull().default(1),
+    createdAt: integer('created_at').notNull().default(now)
+  },
+  (t) => [uniqueIndex('advertisers_station_name_uq').on(t.stationId, t.name)]
+)
+
+export const campaigns = sqliteTable(
+  'campaigns',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    stationId: integer('station_id')
+      .notNull()
+      .references(() => stations.id),
+    advertiserId: integer('advertiser_id')
+      .notNull()
+      .references(() => advertisers.id),
+    name: text('name').notNull(),
+    startDate: integer('start_date').notNull(),
+    endDate: integer('end_date').notNull(),
+    priority: integer('priority').notNull().default(0),
+    active: integer('active').notNull().default(1),
+    createdAt: integer('created_at').notNull().default(now)
+  },
+  (t) => [
+    uniqueIndex('campaigns_station_name_uq').on(t.stationId, t.name),
+    index('campaigns_station_dates_idx').on(t.stationId, t.startDate, t.endDate)
+  ]
+)
+
+export const campaignMedia = sqliteTable(
+  'campaign_media',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    campaignId: integer('campaign_id')
+      .notNull()
+      .references(() => campaigns.id),
+    mediaId: integer('media_id')
+      .notNull()
+      .references(() => media.id)
+  },
+  (t) => [uniqueIndex('campaign_media_uq').on(t.campaignId, t.mediaId)]
+)
+
+export const adRules = sqliteTable(
+  'ad_rules',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    campaignId: integer('campaign_id')
+      .notNull()
+      .references(() => campaigns.id),
+    // Días ISO separados por coma: "1,2,3,4,5" (1 = lunes).
+    daysOfWeek: text('days_of_week').notNull().default('1,2,3,4,5,6,7'),
+    startTime: text('start_time').notNull(),
+    endTime: text('end_time').notNull(),
+    // 0 = sin límite.
+    maxPerHour: integer('max_per_hour').notNull().default(0),
+    maxPerDay: integer('max_per_day').notNull().default(0),
+    minSeparationMinutes: integer('min_separation_minutes').notNull().default(0)
+  },
+  (t) => [index('ad_rules_campaign_idx').on(t.campaignId)]
+)
+
+// ---------- Incidencias y auditoría (RF-25) ----------
+
+export const incidents = sqliteTable(
+  'incidents',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    stationId: integer('station_id')
+      .notNull()
+      .references(() => stations.id),
+    sessionId: integer('session_id').references(() => playSessions.id),
+    mediaId: integer('media_id').references(() => media.id),
+    severity: text('severity', { enum: ['leve', 'media', 'grave'] })
+      .notNull()
+      .default('leve'),
+    message: text('message').notNull(),
+    createdAt: integer('created_at').notNull().default(now),
+    resolvedAt: integer('resolved_at')
+  },
+  (t) => [index('incidents_station_created_idx').on(t.stationId, t.createdAt)]
+)
+
+export const auditLog = sqliteTable(
+  'audit_log',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    stationId: integer('station_id')
+      .notNull()
+      .references(() => stations.id),
+    userId: integer('user_id').references(() => users.id),
+    action: text('action').notNull(),
+    entity: text('entity').notNull(),
+    entityId: integer('entity_id'),
+    details: text('details'),
+    createdAt: integer('created_at').notNull().default(now)
+  },
+  (t) => [index('audit_log_station_created_idx').on(t.stationId, t.createdAt)]
 )

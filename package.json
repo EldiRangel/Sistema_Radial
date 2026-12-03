@@ -22,6 +22,7 @@
     "test:watch": "vitest",
     "test:e2e": "npm run build && playwright test",
     "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "rebuild": "electron-rebuild -f -w better-sqlite3",

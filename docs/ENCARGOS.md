@@ -3,11 +3,15 @@
 > Mensajes listos para copiar y pegar en Discord, WhatsApp o correo.
 > La idea es que cada persona sepa **qué entregar**, **cuándo**, **con qué criterio se acepta** y **qué no debe hacer**.
 
-## Estado actual (30 nov 2026)
+## Estado actual (3 dic 2026)
 
 - **Luis Chirinos: entregado.** Spike, ADR, contrato, motor, pruebas e IPC de audio están en el repo. Ver `docs/audio-engine.md` y `spikes/audio/README.md`.
-- **Luis Urdaneta: pendiente.** Versión corta y sencilla de su encargo en `docs/URDANETA-SENCILLO.md`.
-- **Esteban:** puede usar ya el contrato de audio para la Cabina.
+- **Luis Urdaneta: entregado.** El esquema de 16 tablas, la migración `0001`, el seed idempotente y la capa de consultas están integrados. Ver `docs/data-model.md`.
+- **Esteban: entregado y ampliado.** Las seis pantallas usan datos reales; la Cabina reproduce con `AudioEngine` y registra cada emisión en `play_log`.
+- **Integración completa:** base en `<userData>/radioflow.db`, migraciones y seed automáticos, IPC tipado, E2E con `RADIOFLOW_USER_DATA` temporal.
+
+> Los mensajes de las secciones siguientes son el encargo original y se conservan como
+> registro histórico. El estado vigente es el de este bloque.
 
 ---
 

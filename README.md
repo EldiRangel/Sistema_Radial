@@ -2,8 +2,12 @@
 
 Sistema de Gestión de Emisión Radial y Continuidad Programática.
 
-> **Estado actual:** Fase 1 — base técnica y shell de navegación.  
-> Electron + Vite + React + TypeScript ya están configurados. La aplicación abre, navega entre las seis secciones y muestra pantallas placeholder. El motor de audio y el esquema de base de datos se implementan en la siguiente fase.
+> **Estado actual:** MVP integrado — base real, IPC y seis pantallas conectadas.
+>
+> Electron + Vite + React + TypeScript, SQLite con Drizzle y motor de audio Web Audio.
+> La aplicación inicializa la base en `<userData>/radioflow.db`, aplica migraciones, carga
+> datos de demostración y permite operar la Cabina con registro de emisiones. El E2E usa
+> `RADIOFLOW_USER_DATA` para trabajar sobre un perfil temporal.
 
 ## Stack definido
 
@@ -43,9 +47,11 @@ npm run test:e2e  # build + prueba de humo con Playwright
 | `npm run typecheck` | Verifica TypeScript sin emitir archivos |
 | `npm run lint` | ESLint sobre todo el repositorio |
 | `npm run format` | Formatea con Prettier |
-| `npm test` | Pruebas unitarias |
+| `npm test` | Pruebas unitarias y de integración |
 | `npm run test:e2e` | Build + E2E con Playwright y Electron |
 | `npm run db:generate` | Genera migraciones de Drizzle |
+| `npm run db:migrate` | Aplica migraciones a `./data/radioflow.db` (desarrollo) |
+| `npm run db:studio` | Abre Drizzle Studio |
 | `npm run rebuild` | Recompila `better-sqlite3` para Electron |
 | `npm run dist:win` | Genera el instalador de Windows |
 
