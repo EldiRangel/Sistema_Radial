@@ -1,5 +1,7 @@
 import { asc, count, desc, eq, inArray, isNull } from 'drizzle-orm'
 import type {
+  AdRuleSummary,
+  AdvertiserSummary,
   AppSettings,
   CampaignMediaRef,
   CampaignStatus,
@@ -7,11 +9,15 @@ import type {
   MediaItem,
   PlayLogInput,
   PlayLogRecord,
+  ProgramOption,
   PublishedSchedule,
   ReportIncident,
   ReportPlay,
   ReportSummary,
-  ScheduleItem
+  ScheduleBlock,
+  ScheduleItem,
+  ScheduleVersionInfo,
+  ScheduleVersionSummary
 } from '../../shared/types/domain'
 import type { Db } from './client'
 import {
@@ -31,49 +37,86 @@ import {
   users
 } from './schema'
 
-export function listMedia(db: Db): MediaItem[] {
-  return db
-    .select()
-    .from(media)
-    .orderBy(asc(media.title))
-    .all()
-    .map((row) => ({
-      id: row.id,
-      title: row.title,
-      artist: row.artist,
-      genre: row.genre,
-      type: row.type,
-      durationMs: row.durationMs,
-      cueInMs: row.cueInMs,
-      cueOutMs: row.cueOutMs,
-      fadeInMs: row.fadeInMs,
-      fadeOutMs: row.fadeOutMs,
-      storageKey: row.storageKey,
-      status: row.status,
-      fileHash: row.fileHash
-    }))
+function toMediaItem(row: typeof media.$inferSelect): MediaItem {
+  return {
+    id: row.id,
+    title: row.title,
+    artist: row.artist,
+    genre: row.genre,
+    type: row.type,
+    durationMs: row.durationMs,
+    cueInMs: row.cueInMs,
+    cueOutMs: row.cueOutMs,
+    fadeInMs: row.fadeInMs,
+    fadeOutMs: row.fadeOutMs,
+    storageKey: row.storageKey,
+    status: row.status,
+    fileHash: row.fileHash
+  }
 }
 
-export function getPublishedSchedule(db: Db): PublishedSchedule {
-  const version = db
+export function listMedia(db: Db): MediaItem[] {
+  return db.select().from(media).orderBy(asc(media.title)).all().map(toMediaItem)
+}
+
+export function getMediaById(db: Db, id: number): MediaItem | null {
+  const row = db.select().from(media).where(eq(media.id, id)).get()
+  return row ? toMediaItem(row) : null
+}
+
+export function listPrograms(db: Db): ProgramOption[] {
+  return db
+    .select({ id: programs.id, name: programs.name, description: programs.description })
+    .from(programs)
+    .orderBy(asc(programs.name))
+    .all()
+}
+
+export function listScheduleVersions(db: Db): ScheduleVersionSummary[] {
+  const versions = db
     .select()
     .from(scheduleVersions)
-    .where(eq(scheduleVersions.status, 'publicada'))
-    .orderBy(desc(scheduleVersions.publishedAt))
-    .get()
-
-  const draftCount = Number(
-    db
-      .select({ value: count() })
-      .from(scheduleVersions)
-      .where(eq(scheduleVersions.status, 'borrador'))
-      .get()?.value ?? 0
-  )
-
-  if (!version) {
-    return { version: null, blocks: [], draftCount }
+    .orderBy(desc(scheduleVersions.createdAt))
+    .all()
+  const blockRows = db
+    .select({ id: blocks.id, scheduleVersionId: blocks.scheduleVersionId })
+    .from(blocks)
+    .all()
+  const itemRows = db.select({ blockId: blockItems.blockId }).from(blockItems).all()
+  const itemsByBlock = new Map<number, number>()
+  for (const item of itemRows) {
+    itemsByBlock.set(item.blockId, (itemsByBlock.get(item.blockId) ?? 0) + 1)
   }
 
+  return versions.map((version) => {
+    const versionBlocks = blockRows.filter((block) => block.scheduleVersionId === version.id)
+    const itemCount = versionBlocks.reduce(
+      (total, block) => total + (itemsByBlock.get(block.id) ?? 0),
+      0
+    )
+    return {
+      id: version.id,
+      name: version.name,
+      status: version.status,
+      createdAt: version.createdAt,
+      publishedAt: version.publishedAt,
+      blockCount: versionBlocks.length,
+      itemCount
+    }
+  })
+}
+
+function toVersionInfo(version: typeof scheduleVersions.$inferSelect): ScheduleVersionInfo {
+  return {
+    id: version.id,
+    name: version.name,
+    status: version.status,
+    createdAt: version.createdAt,
+    publishedAt: version.publishedAt
+  }
+}
+
+function loadScheduleBlocks(db: Db, versionId: number): ScheduleBlock[] {
   const blockRows = db
     .select({
       id: blocks.id,
@@ -85,7 +128,7 @@ export function getPublishedSchedule(db: Db): PublishedSchedule {
     })
     .from(blocks)
     .leftJoin(programs, eq(blocks.programId, programs.id))
-    .where(eq(blocks.scheduleVersionId, version.id))
+    .where(eq(blocks.scheduleVersionId, versionId))
     .orderBy(asc(blocks.dayOfWeek), asc(blocks.startTime))
     .all()
 
@@ -130,19 +173,51 @@ export function getPublishedSchedule(db: Db): PublishedSchedule {
     itemsByBlock.set(item.blockId, list)
   }
 
+  return blockRows.map((block) => ({
+    ...block,
+    items: itemsByBlock.get(block.id) ?? []
+  }))
+}
+
+function countDraftVersions(db: Db): number {
+  return Number(
+    db
+      .select({ value: count() })
+      .from(scheduleVersions)
+      .where(eq(scheduleVersions.status, 'borrador'))
+      .get()?.value ?? 0
+  )
+}
+
+export function getPublishedSchedule(db: Db): PublishedSchedule {
+  const version = db
+    .select()
+    .from(scheduleVersions)
+    .where(eq(scheduleVersions.status, 'publicada'))
+    .orderBy(desc(scheduleVersions.publishedAt))
+    .get()
+
+  const draftCount = countDraftVersions(db)
+  if (!version) {
+    return { version: null, blocks: [], draftCount }
+  }
+
   return {
-    version: {
-      id: version.id,
-      name: version.name,
-      status: version.status,
-      createdAt: version.createdAt,
-      publishedAt: version.publishedAt
-    },
-    blocks: blockRows.map((block) => ({
-      ...block,
-      items: itemsByBlock.get(block.id) ?? []
-    })),
+    version: toVersionInfo(version),
+    blocks: loadScheduleBlocks(db, version.id),
     draftCount
+  }
+}
+
+export function getScheduleVersion(db: Db, id: number): PublishedSchedule {
+  const version = db.select().from(scheduleVersions).where(eq(scheduleVersions.id, id)).get()
+  if (!version) {
+    throw new Error('La parrilla no existe.')
+  }
+  return {
+    version: toVersionInfo(version),
+    blocks: loadScheduleBlocks(db, version.id),
+    draftCount: countDraftVersions(db)
   }
 }
 
@@ -156,6 +231,7 @@ export function listCampaigns(db: Db): CampaignSummary[] {
       endDate: campaigns.endDate,
       priority: campaigns.priority,
       active: campaigns.active,
+      advertiserId: advertisers.id,
       advertiserName: advertisers.name
     })
     .from(campaigns)
@@ -179,10 +255,10 @@ export function listCampaigns(db: Db): CampaignSummary[] {
     : []
   const ruleRows = campaignIds.length
     ? db
-        .select({ campaignId: adRules.campaignId, value: count() })
+        .select()
         .from(adRules)
         .where(inArray(adRules.campaignId, campaignIds))
-        .groupBy(adRules.campaignId)
+        .orderBy(asc(adRules.id))
         .all()
     : []
 
@@ -192,7 +268,20 @@ export function listCampaigns(db: Db): CampaignSummary[] {
     list.push({ id: item.id, title: item.title, type: item.type })
     mediaByCampaign.set(item.campaignId, list)
   }
-  const rulesByCampaign = new Map(ruleRows.map((row) => [row.campaignId, Number(row.value)]))
+  const rulesByCampaign = new Map<number, AdRuleSummary[]>()
+  for (const rule of ruleRows) {
+    const list = rulesByCampaign.get(rule.campaignId) ?? []
+    list.push({
+      id: rule.id,
+      daysOfWeek: rule.daysOfWeek,
+      startTime: rule.startTime,
+      endTime: rule.endTime,
+      maxPerHour: rule.maxPerHour,
+      maxPerDay: rule.maxPerDay,
+      minSeparationMinutes: rule.minSeparationMinutes
+    })
+    rulesByCampaign.set(rule.campaignId, list)
+  }
 
   return rows.map((row) => {
     const status: CampaignStatus = !row.active
@@ -202,10 +291,12 @@ export function listCampaigns(db: Db): CampaignSummary[] {
         : now > row.endDate
           ? 'vencida'
           : 'activa'
+    const rules = rulesByCampaign.get(row.id) ?? []
 
     return {
       id: row.id,
       name: row.name,
+      advertiserId: row.advertiserId,
       advertiserName: row.advertiserName,
       startDate: row.startDate,
       endDate: row.endDate,
@@ -213,9 +304,28 @@ export function listCampaigns(db: Db): CampaignSummary[] {
       active: Boolean(row.active),
       status,
       media: mediaByCampaign.get(row.id) ?? [],
-      ruleCount: rulesByCampaign.get(row.id) ?? 0
+      rule: rules[0] ?? null,
+      ruleCount: rules.length
     }
   })
+}
+
+export function listAdvertisers(db: Db): AdvertiserSummary[] {
+  const rows = db.select().from(advertisers).orderBy(asc(advertisers.name)).all()
+  const counts = db
+    .select({ advertiserId: campaigns.advertiserId, value: count() })
+    .from(campaigns)
+    .groupBy(campaigns.advertiserId)
+    .all()
+  const countByAdvertiser = new Map(counts.map((row) => [row.advertiserId, Number(row.value)]))
+
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    contact: row.contact,
+    active: Boolean(row.active),
+    campaignCount: countByAdvertiser.get(row.id) ?? 0
+  }))
 }
 
 export function getReportSummary(db: Db): ReportSummary {

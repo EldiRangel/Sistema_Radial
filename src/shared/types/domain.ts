@@ -60,15 +60,88 @@ export interface PublishedSchedule {
   draftCount: number
 }
 
+export interface MediaInput {
+  title: string
+  artist: string | null
+  genre: string | null
+  type: MediaType
+  cueInMs: number
+  cueOutMs: number
+  fadeInMs: number
+  fadeOutMs: number
+}
+
+export interface MediaImportResult {
+  canceled: boolean
+  imported: MediaItem[]
+  errors: string[]
+}
+
+export interface ProgramOption {
+  id: number
+  name: string
+  description: string | null
+}
+
+export interface ScheduleVersionSummary {
+  id: number
+  name: string
+  status: ScheduleStatus
+  createdAt: number
+  publishedAt: number | null
+  blockCount: number
+  itemCount: number
+}
+
+export interface ScheduleVersionInput {
+  name: string
+  copyFromVersionId?: number | null
+}
+
+export interface ScheduleBlockInput {
+  id?: number
+  versionId: number
+  programId: number | null
+  dayOfWeek: number
+  startTime: string
+  endTime: string
+}
+
+export interface ScheduleItemInput {
+  blockId: number
+  mediaId: number
+}
+
+export type MoveDirection = 'up' | 'down'
+
 export interface CampaignMediaRef {
   id: number
   title: string
   type: MediaType
 }
 
+export interface AdRuleSummary {
+  id: number
+  daysOfWeek: string
+  startTime: string
+  endTime: string
+  maxPerHour: number
+  maxPerDay: number
+  minSeparationMinutes: number
+}
+
+export interface AdvertiserSummary {
+  id: number
+  name: string
+  contact: string | null
+  active: boolean
+  campaignCount: number
+}
+
 export interface CampaignSummary {
   id: number
   name: string
+  advertiserId: number
   advertiserName: string
   startDate: number
   endDate: number
@@ -76,7 +149,22 @@ export interface CampaignSummary {
   active: boolean
   status: CampaignStatus
   media: CampaignMediaRef[]
+  rule: AdRuleSummary | null
   ruleCount: number
+}
+
+export interface CampaignInput {
+  id?: number
+  advertiserId?: number
+  advertiserName?: string
+  advertiserContact?: string | null
+  name: string
+  startDate: number
+  endDate: number
+  priority: number
+  active: boolean
+  mediaIds: number[]
+  rule: Omit<AdRuleSummary, 'id'>
 }
 
 export interface ReportPlay {
@@ -127,6 +215,13 @@ export interface PlayLogRecord {
 }
 
 export interface AppSettings {
+  stationName: string
+  timezone: string
+  crossfadeMs: number
+  volume: number
+}
+
+export interface SettingsInput {
   stationName: string
   timezone: string
   crossfadeMs: number

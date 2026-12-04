@@ -73,6 +73,39 @@ test('abre en la cabina y navega entre las secciones con datos reales', async ()
 
   await page.getByRole('link', { name: /Cabina/ }).click()
   await expect(page.getByRole('heading', { name: 'Cabina de emisión' })).toBeVisible()
+  await expect(page.getByText(/Biblioteca disponible · \d+ audio/)).toBeVisible()
+})
+
+test('abre los editores y guarda la configuración real', async () => {
+  await page.getByRole('link', { name: /Configuración/ }).click()
+  await page.getByRole('button', { name: 'Editar ajustes' }).click()
+  await expect(page.getByRole('dialog', { name: 'Editar ajustes' })).toBeVisible()
+
+  const stationInput = page.getByLabel('Nombre de la emisora')
+  await stationInput.fill('RadioFlow E2E')
+  await page.getByRole('button', { name: 'Guardar cambios' }).click()
+  await expect(page.getByText('Configuración guardada en la base de datos.')).toBeVisible()
+  await expect(page.getByText('RadioFlow E2E')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Editar ajustes' }).click()
+  await page.getByLabel('Nombre de la emisora').fill('RadioFlow FM')
+  await page.getByRole('button', { name: 'Guardar cambios' }).click()
+  await expect(page.getByText('RadioFlow FM')).toBeVisible()
+
+  await page.getByRole('link', { name: /Biblioteca/ }).click()
+  await page.getByRole('button', { name: /Editar Apertura Mañana RadioFlow/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Editar audio' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+
+  await page.getByRole('link', { name: /Parrilla/ }).click()
+  await page.getByRole('button', { name: 'Nueva parrilla' }).click()
+  await expect(page.getByRole('dialog', { name: 'Nueva parrilla' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+
+  await page.getByRole('link', { name: /Campañas/ }).click()
+  await page.getByRole('button', { name: 'Nueva campaña' }).click()
+  await expect(page.getByRole('dialog', { name: 'Nueva campaña' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancelar' }).click()
 })
 
 test('reproduce, pausa y detiene un elemento de la cola real', async () => {

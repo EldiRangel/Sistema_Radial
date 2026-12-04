@@ -1,8 +1,9 @@
 # Inventario UI — RadioFlow (Esteban Ceballos)
 
 > Fecha: 2026-12-03.
-> Estado: seis rutas conectadas a la base SQLite real, Cabina funcional con `AudioEngine`
-> y registro de emisiones en `play_log`.
+> Estado: seis rutas conectadas a la base SQLite real, importación de archivos, CRUD de
+> biblioteca/parrilla/campañas, Cabina funcional con `AudioEngine` y micrófono, y registro
+> de emisiones en `play_log`.
 
 ## Stack y convenciones
 
@@ -39,6 +40,8 @@
 | `StatCard` | KPI/resumen con icono, valor y texto de apoyo. |
 | `StatusBadge` | Etiqueta de estado (texto corto, tono visual). |
 | `EmptyState` | Estado vacío con icono, texto y acción opcional. |
+| `Modal` | Diálogo reutilizable con cierre por Escape y clic en el fondo. |
+| `Notice` | Aviso en línea de éxito, error o información. |
 
 ## Hooks (`hooks/`)
 
@@ -47,22 +50,26 @@
 | `useAppInfo` | Consulta `window.radioflow.app.getInfo()` vía IPC. |
 | `useClock` | Hora actual actualizada cada segundo para el `Topbar`. |
 | `useApiResource` | Carga asíncrona genérica con `data`, `loading`, `error` y `reload()`. |
-| `useRadioFlowData` | Hooks de dominio: `useMediaLibrary`, `usePublishedSchedule`, `useCampaigns`, `useReportSummary`, `useSettings`. |
+| `useRadioFlowData` | Hooks de dominio: `useLibrary`, `usePrograms`, `usePublishedSchedule`, `useScheduleVersions`, `useCampaigns`, `useAdvertisers`, `useReportSummary`, `useSettings`. |
 
 ## Datos reales (estado actual)
 
 - `BibliotecaPage`: lista `media` desde SQLite; búsqueda por título/artista/género, filtros por
-  tipo y estado, KPIs, estado de error y recarga. Los audios se generan en `<userData>/media`.
-- `ParrillaPage`: última parrilla publicada; franja semanal interactiva, bloques reales,
-  elementos por bloque, faltantes y conteo de solapamientos por día.
-- `CampanasPage`: anunciantes, campañas, vigencia, prioridad, cuñas y número de reglas;
-  estado calculado (activa, programada, vencida, inactiva).
-- `ReportesPage`: emisiones, cuñas, incidencias abiertas, cumplimiento, bitácora de `play_log`
-  y exportación CSV.
-- `ConfiguracionPage`: ajustes reales (`station_name`, `timezone`, `crossfade_ms`, `volume`),
-  información de la app y estado de la base local.
-- `CabinaPage`: cola del día desde la parrilla publicada, reproducción con `AudioEngine`,
-  pausa/reanudación, detener, anterior/siguiente, progreso, volumen maestro y bitácora de
+  tipo y estado, KPIs, importación con diálogo nativo, edición de metadatos/cues/fades y
+  eliminación. Los audios se guardan en `<userData>/media` con `storage_key` relativo.
+- `ParrillaPage`: última parrilla publicada o borrador seleccionado; franja semanal
+  interactiva, creación de versiones (con copia), edición/eliminación de bloques,
+  alta/baja/orden de elementos, solapamientos y publicación.
+- `CampanasPage`: anunciantes, campañas, vigencia, prioridad, cuñas y reglas de pauta;
+  alta/edición/eliminación y estado calculado (activa, programada, vencida, inactiva).
+- `ReportesPage`: emisiones, cuñas, incidencias abiertas, cumplimiento, bitácora de `play_log`,
+  resolución de incidencias y exportación CSV.
+- `ConfiguracionPage`: ajustes reales (`station_name`, `timezone`, `crossfade_ms`, `volume`)
+  editables desde un modal, información de la app y estado de la base local.
+- `CabinaPage`: cola del día desde la parrilla publicada y, al final, los audios disponibles
+  de la biblioteca que no estén en la parrilla de hoy (los recién importados se ven sin
+  esperar una nueva parrilla); reproducción con `AudioEngine`, pausa/reanudación, detener,
+  anterior/siguiente, progreso, volumen maestro, micrófono en vivo con ganancia y bitácora de
   la sesión. Cada emisión se registra con `window.radioflow.play.log`.
 
 ## Cliente IPC (renderer)
@@ -72,20 +79,22 @@
   (`AudioTrack`, `LoadAudioFileResult`, eventos).
 - Canales en `src/shared/constants/index.ts` (`IPC_CHANNELS`).
 - Exposición en preload: `window.radioflow` (`src/preload/index.ts`).
-- Namespaces usados: `app`, `audio`, `library`, `schedule`, `campaigns`, `reports`,
-  `settings` y `play`.
+- Namespaces usados: `app`, `audio`, `media`, `programs`, `schedule`, `campaigns`,
+  `reports`, `settings` y `play`.
 
 ## Tests
 
-- Unitarios (`tests/unit/`): formato, motor de audio y utilidades de semana/solapamientos.
-- Integración (`tests/integration/db.test.ts`): migraciones, seed idempotente, consultas,
-  archivos de medios y registro de emisiones.
+- Unitarios (`tests/unit/`): formato, motor de audio, micrófono, validación IPC, importación,
+  cola de cabina, rutas de medios y utilidades de semana/solapamientos.
+- Integración (`tests/integration/`): migraciones, seed idempotente, consultas, mutaciones de
+  biblioteca/parrilla/campañas/configuración, archivos de medios y registro de emisiones.
 - E2E (`tests/e2e/app.spec.ts`): abre Electron con `RADIOFLOW_USER_DATA` temporal, navega por
-  las seis secciones con datos reales y reproduce/pausa/detiene un elemento de la cola.
+  las seis secciones, abre los editores, guarda configuración y reproduce/pausa/detiene un
+  elemento de la cola.
 
 ## Pendientes (versión siguiente)
 
-- Importación real de archivos y edición de metadatos/cues desde la UI.
-- CRUD de biblioteca, parrilla, campañas y reglas (hoy son vistas de solo lectura).
-- Consola de micrófono y modo en vivo.
 - Respaldo automático y restauración desde Configuración.
+- Programación automática de cuñas según reglas y prioridad.
+- Filtros por fecha e historial avanzado en Reportes.
+- Empaquetado firmado para distribución.

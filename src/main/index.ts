@@ -1,6 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { APP_ID, APP_NAME, IPC_CHANNELS } from '../shared/constants'
 import type { AppInfo } from '../shared/types/api'
@@ -8,14 +8,46 @@ import type { LoadAudioFileResult } from '../shared/types/audio'
 import type { PlayLogInput, PlayStatus } from '../shared/types/domain'
 import { closeDatabase, getDatabase, initDatabase } from './db/init'
 import {
+  addScheduleItem,
+  createScheduleVersion,
+  deleteCampaign,
+  deleteMedia,
+  deleteScheduleBlock,
+  deleteScheduleVersion,
+  moveScheduleItem,
+  publishScheduleVersion,
+  removeScheduleItem,
+  resolveIncident,
+  saveCampaign,
+  saveScheduleBlock,
+  updateMedia,
+  updateScheduleVersion,
+  updateSettings
+} from './db/mutations'
+import {
   createPlayLog,
   getAppSettings,
   getPublishedSchedule,
   getReportSummary,
+  getScheduleVersion,
+  listAdvertisers,
   listCampaigns,
-  listMedia
+  listMedia,
+  listPrograms,
+  listScheduleVersions
 } from './db/queries'
 import { getAudioMimeType, resolveMediaPath } from './media'
+import { importAudioWithDialog } from './media-import'
+import {
+  parseCampaignInput,
+  parseId,
+  parseMediaInput,
+  parseMoveDirection,
+  parseScheduleBlockInput,
+  parseScheduleItemInput,
+  parseScheduleVersionInput,
+  parseSettingsInput
+} from './validation'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -167,10 +199,80 @@ function registerIpcHandlers(): void {
   )
 
   ipcMain.handle(IPC_CHANNELS.media.list, () => listMedia(getDatabase().db))
+  ipcMain.handle(IPC_CHANNELS.media.import, () => {
+    const context = getDatabase()
+    return importAudioWithDialog(context.db, context.mediaRoot, mainWindow)
+  })
+  ipcMain.handle(IPC_CHANNELS.media.update, (_event, id: unknown, input: unknown) => {
+    return updateMedia(getDatabase().db, parseId(id, 'El audio'), parseMediaInput(input))
+  })
+  ipcMain.handle(IPC_CHANNELS.media.remove, async (_event, id: unknown) => {
+    const context = getDatabase()
+    const { storageKey } = deleteMedia(context.db, parseId(id, 'El audio'))
+    try {
+      await unlink(resolveMediaPath(context.mediaRoot, storageKey))
+    } catch {
+      // Si el archivo ya no está, la fila igual quedó eliminada.
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.programs.list, () => listPrograms(getDatabase().db))
+
   ipcMain.handle(IPC_CHANNELS.schedule.getPublished, () => getPublishedSchedule(getDatabase().db))
+  ipcMain.handle(IPC_CHANNELS.schedule.listVersions, () => listScheduleVersions(getDatabase().db))
+  ipcMain.handle(IPC_CHANNELS.schedule.getVersion, (_event, id: unknown) =>
+    getScheduleVersion(getDatabase().db, parseId(id, 'La parrilla'))
+  )
+  ipcMain.handle(IPC_CHANNELS.schedule.createVersion, (_event, input: unknown) =>
+    createScheduleVersion(getDatabase().db, parseScheduleVersionInput(input))
+  )
+  ipcMain.handle(IPC_CHANNELS.schedule.updateVersion, (_event, id: unknown, name: unknown) => {
+    const versionId = parseId(id, 'La parrilla')
+    if (typeof name !== 'string' || !name.trim()) {
+      throw new Error('El nombre de la parrilla no es válido.')
+    }
+    updateScheduleVersion(getDatabase().db, versionId, name.trim().slice(0, 120))
+  })
+  ipcMain.handle(IPC_CHANNELS.schedule.deleteVersion, (_event, id: unknown) =>
+    deleteScheduleVersion(getDatabase().db, parseId(id, 'La parrilla'))
+  )
+  ipcMain.handle(IPC_CHANNELS.schedule.publishVersion, (_event, id: unknown) =>
+    publishScheduleVersion(getDatabase().db, parseId(id, 'La parrilla'))
+  )
+  ipcMain.handle(IPC_CHANNELS.schedule.saveBlock, (_event, input: unknown) =>
+    saveScheduleBlock(getDatabase().db, parseScheduleBlockInput(input))
+  )
+  ipcMain.handle(IPC_CHANNELS.schedule.deleteBlock, (_event, id: unknown) =>
+    deleteScheduleBlock(getDatabase().db, parseId(id, 'El bloque'))
+  )
+  ipcMain.handle(IPC_CHANNELS.schedule.addItem, (_event, input: unknown) =>
+    addScheduleItem(getDatabase().db, parseScheduleItemInput(input))
+  )
+  ipcMain.handle(IPC_CHANNELS.schedule.removeItem, (_event, id: unknown) =>
+    removeScheduleItem(getDatabase().db, parseId(id, 'El elemento'))
+  )
+  ipcMain.handle(IPC_CHANNELS.schedule.moveItem, (_event, id: unknown, direction: unknown) =>
+    moveScheduleItem(getDatabase().db, parseId(id, 'El elemento'), parseMoveDirection(direction))
+  )
+
   ipcMain.handle(IPC_CHANNELS.campaigns.list, () => listCampaigns(getDatabase().db))
+  ipcMain.handle(IPC_CHANNELS.campaigns.listAdvertisers, () => listAdvertisers(getDatabase().db))
+  ipcMain.handle(IPC_CHANNELS.campaigns.save, (_event, input: unknown) =>
+    saveCampaign(getDatabase().db, parseCampaignInput(input))
+  )
+  ipcMain.handle(IPC_CHANNELS.campaigns.remove, (_event, id: unknown) =>
+    deleteCampaign(getDatabase().db, parseId(id, 'La campaña'))
+  )
+
   ipcMain.handle(IPC_CHANNELS.reports.getSummary, () => getReportSummary(getDatabase().db))
+  ipcMain.handle(IPC_CHANNELS.reports.resolveIncident, (_event, id: unknown) =>
+    resolveIncident(getDatabase().db, parseId(id, 'La incidencia'))
+  )
+
   ipcMain.handle(IPC_CHANNELS.settings.get, () => getAppSettings(getDatabase().db))
+  ipcMain.handle(IPC_CHANNELS.settings.update, (_event, input: unknown) =>
+    updateSettings(getDatabase().db, parseSettingsInput(input))
+  )
   ipcMain.handle(IPC_CHANNELS.play.log, (_event, input: unknown) =>
     createPlayLog(getDatabase().db, parsePlayLogInput(input))
   )
@@ -199,6 +301,13 @@ if (!hasSingleInstanceLock) {
       app.setName(APP_NAME)
       app.setAppUserModelId(APP_ID)
       Menu.setApplicationMenu(null)
+
+      session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+        callback(permission === 'media' && webContents === mainWindow?.webContents)
+      })
+      session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
+        return permission === 'media' && webContents === mainWindow?.webContents
+      })
 
       await initDatabase()
       registerIpcHandlers()

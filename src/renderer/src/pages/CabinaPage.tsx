@@ -14,27 +14,21 @@ import {
   Square,
   Volume2
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { AudioEngineState, AudioTrack } from '@shared/types/audio'
-import type { PlayStatus, ScheduleItem } from '@shared/types/domain'
+import type { PlayStatus } from '@shared/types/domain'
 import { formatDateTime, formatDuration } from '@shared/utils/format'
 import { AudioEngine } from '../audio/AudioEngine'
+import { MicEngine } from '../audio/MicEngine'
 import { EmptyState } from '../components/ui/EmptyState'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Panel } from '../components/ui/Panel'
 import { StatCard } from '../components/ui/StatCard'
 import { StatusBadge } from '../components/ui/StatusBadge'
-import { usePublishedSchedule, useSettings } from '../hooks/useRadioFlowData'
+import { useLibrary, usePublishedSchedule, useSettings } from '../hooks/useRadioFlowData'
+import { buildEmissionQueue } from '../lib/emission-queue'
+import type { QueueEntry } from '../lib/emission-queue'
 import { getIsoDayOfWeek, WEEK_DAY_LABELS } from '../lib/week'
-
-interface QueueEntry {
-  trackId: string
-  blockId: number
-  blockStart: string
-  blockEnd: string
-  programName: string
-  item: ScheduleItem
-}
 
 interface SessionLogEntry {
   id: string
@@ -76,6 +70,7 @@ const PLAY_STATUS_META: Record<
 
 export function CabinaPage() {
   const schedule = usePublishedSchedule()
+  const library = useLibrary()
   const settings = useSettings()
   const [activeDay] = useState(() => getIsoDayOfWeek())
   const [engineState, setEngineState] = useState<AudioEngineState>(INITIAL_ENGINE_STATE)
@@ -84,8 +79,13 @@ export function CabinaPage() {
   const [volumeOverride, setVolumeOverride] = useState<number | null>(null)
   const [audioError, setAudioError] = useState<string | null>(null)
   const [sessionLogs, setSessionLogs] = useState<SessionLogEntry[]>([])
+  const [micActive, setMicActive] = useState(false)
+  const [micBusy, setMicBusy] = useState(false)
+  const [micGain, setMicGain] = useState(1)
+  const [micError, setMicError] = useState<string | null>(null)
 
   const engineRef = useRef<AudioEngine | null>(null)
+  const micRef = useRef<MicEngine | null>(null)
   const actionsRef = useRef<{
     playFrom: (index: number) => void
     togglePause: () => void
@@ -103,22 +103,12 @@ export function CabinaPage() {
     [schedule.data, activeDay]
   )
 
-  const queue = useMemo<QueueEntry[]>(
-    () =>
-      todayBlocks.flatMap((block) =>
-        block.items
-          .filter((item) => item.status === 'disponible')
-          .map((item) => ({
-            trackId: `item-${item.id}`,
-            blockId: block.id,
-            blockStart: block.startTime,
-            blockEnd: block.endTime,
-            programName: block.programName ?? 'Sin programa',
-            item
-          }))
-      ),
-    [todayBlocks]
+  const emissionQueue = useMemo(
+    () => buildEmissionQueue(todayBlocks, library.data ?? []),
+    [todayBlocks, library.data]
   )
+  const queue = emissionQueue.entries
+  const libraryCount = emissionQueue.libraryCount
 
   const missingCount = useMemo(
     () =>
@@ -361,6 +351,8 @@ export function CabinaPage() {
       unsubscribeEnded()
       unsubscribeError()
       engine.dispose()
+      micRef.current?.dispose()
+      micRef.current = null
       engineRef.current = null
       actionsRef.current = null
     }
@@ -370,6 +362,16 @@ export function CabinaPage() {
   useEffect(() => {
     engineRef.current?.setVolume(volume)
   }, [volume])
+
+  useEffect(() => {
+    micRef.current?.setGain(micGain)
+  }, [micGain])
+
+  useEffect(() => {
+    return () => {
+      micRef.current?.dispose()
+    }
+  }, [])
 
   const statusMeta = ENGINE_STATUS_META[engineState.status]
   const isPlaying = engineState.status === 'playing' || engineState.status === 'crossfading'
@@ -394,7 +396,30 @@ export function CabinaPage() {
     actionsRef.current.playFrom(previousIndex)
   }
 
-  const loadError = schedule.error ?? settings.error
+  const toggleMic = async () => {
+    const mic = micRef.current ?? new MicEngine()
+    micRef.current = mic
+    if (micActive) {
+      mic.stop()
+      setMicActive(false)
+      setMicError(null)
+      return
+    }
+    setMicBusy(true)
+    setMicError(null)
+    try {
+      await mic.start()
+      mic.setGain(micGain)
+      setMicActive(true)
+    } catch (reason) {
+      mic.stop()
+      setMicError(reason instanceof Error ? reason.message : 'No se pudo activar el micrófono.')
+    } finally {
+      setMicBusy(false)
+    }
+  }
+
+  const loadError = schedule.error ?? library.error ?? settings.error
 
   return (
     <section className="page">
@@ -407,8 +432,11 @@ export function CabinaPage() {
             <button
               className="btn btn--ghost"
               type="button"
-              onClick={schedule.reload}
-              disabled={schedule.loading}
+              onClick={() => {
+                schedule.reload()
+                library.reload()
+              }}
+              disabled={schedule.loading || library.loading}
             >
               <RefreshCw size={16} />
               Actualizar
@@ -422,7 +450,11 @@ export function CabinaPage() {
         <StatCard
           label="Elementos en cola"
           value={String(queue.length)}
-          hint={WEEK_DAY_LABELS[activeDay - 1] ?? 'Hoy'}
+          hint={
+            libraryCount > 0
+              ? `${WEEK_DAY_LABELS[activeDay - 1] ?? 'Hoy'} · ${libraryCount} de biblioteca`
+              : (WEEK_DAY_LABELS[activeDay - 1] ?? 'Hoy')
+          }
           icon={ListMusic}
         />
         <StatCard
@@ -441,10 +473,10 @@ export function CabinaPage() {
         />
       </div>
 
-      {loadError || audioError ? (
+      {loadError || audioError || micError ? (
         <div className="inline-alert" role="alert">
           <AlertTriangle size={16} />
-          <span>{audioError ?? loadError}</span>
+          <span>{micError ?? audioError ?? loadError}</span>
         </div>
       ) : null}
 
@@ -465,7 +497,11 @@ export function CabinaPage() {
               <h3>{currentEntry?.item.title ?? 'Sin elemento en reproducción'}</h3>
               <p>
                 {currentEntry
-                  ? `${currentEntry.item.artist ?? 'Sin artista'} · ${currentEntry.blockStart}–${currentEntry.blockEnd}`
+                  ? `${currentEntry.item.artist ?? 'Sin artista'} · ${
+                      currentEntry.blockStart
+                        ? `${currentEntry.blockStart}–${currentEntry.blockEnd}`
+                        : 'Biblioteca'
+                    }`
                   : 'Inicia la emisión para recorrer la cola de hoy.'}
               </p>
             </div>
@@ -547,55 +583,88 @@ export function CabinaPage() {
               />
               <span>{Math.round(volume * 100)}%</span>
             </label>
-            <button className="live-button" type="button" disabled>
+            <label className="volume-control">
+              <Mic size={16} />
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={micGain}
+                onChange={(event) => setMicGain(Number(event.target.value))}
+                aria-label="Ganancia del micrófono"
+              />
+              <span>{Math.round(micGain * 100)}%</span>
+            </label>
+            <button
+              className={`live-button ${micActive ? 'live-button--active' : ''}`}
+              type="button"
+              onClick={() => void toggleMic()}
+              disabled={micBusy}
+            >
               <Mic size={17} />
-              EN VIVO
+              {micBusy ? 'ACTIVANDO...' : micActive ? 'MIC ENCENDIDO' : 'EN VIVO'}
             </button>
           </div>
           <p className="live-note">
-            La interrupción en vivo se habilitará con la consola de micrófono.
+            El botón EN VIVO activa el micrófono del equipo. La mezcla se escucha por la salida
+            principal.
           </p>
         </Panel>
 
         <Panel
           title="Cola de emisión"
-          subtitle="Elementos disponibles de hoy"
+          subtitle="Parrilla de hoy y biblioteca disponible"
           actions={<StatusBadge tone="neutral">{queue.length} elementos</StatusBadge>}
         >
-          {schedule.loading && queue.length === 0 ? (
+          {(schedule.loading || library.loading) && queue.length === 0 ? (
             <p className="loading-line">Cargando cola...</p>
           ) : queue.length === 0 ? (
             <EmptyState
               icon={ListMusic}
               title="La cola está vacía"
-              description="No hay elementos disponibles en la parrilla publicada para hoy."
+              description="No hay elementos disponibles en la parrilla publicada ni en la biblioteca."
             />
           ) : (
             <>
               <div className="queue-list">
                 {queue.map((entry, index) => (
-                  <button
-                    key={entry.trackId}
-                    type="button"
-                    className={`queue-item ${currentEntry?.trackId === entry.trackId ? 'queue-item--active' : ''}`}
-                    onClick={() => actionsRef.current?.playFrom(index)}
-                  >
-                    <span className="queue-item__index">{index + 1}</span>
-                    <span className="queue-item__info">
-                      <strong>{entry.item.title}</strong>
-                      <span>
-                        {entry.programName} · {entry.blockStart}
-                      </span>
-                    </span>
-                    <span className="queue-item__duration">
-                      {formatDuration(entry.item.durationMs)}
-                    </span>
-                    {currentEntry?.trackId === entry.trackId ? (
-                      <StatusBadge tone="success">Al aire</StatusBadge>
+                  <Fragment key={entry.trackId}>
+                    {index === emissionQueue.scheduledCount && libraryCount > 0 ? (
+                      <p className="queue-group-label">
+                        Biblioteca disponible · {libraryCount} audio(s)
+                      </p>
                     ) : null}
-                  </button>
+                    <button
+                      type="button"
+                      className={`queue-item ${
+                        currentEntry?.trackId === entry.trackId ? 'queue-item--active' : ''
+                      } ${entry.origin === 'biblioteca' ? 'queue-item--library' : ''}`}
+                      onClick={() => actionsRef.current?.playFrom(index)}
+                    >
+                      <span className="queue-item__index">{index + 1}</span>
+                      <span className="queue-item__info">
+                        <strong>{entry.item.title}</strong>
+                        <span>
+                          {entry.programName} · {entry.blockStart ?? 'sin programar'}
+                        </span>
+                      </span>
+                      <span className="queue-item__duration">
+                        {formatDuration(entry.item.durationMs)}
+                      </span>
+                      {currentEntry?.trackId === entry.trackId ? (
+                        <StatusBadge tone="success">Al aire</StatusBadge>
+                      ) : null}
+                    </button>
+                  </Fragment>
                 ))}
               </div>
+              {libraryCount > 0 ? (
+                <p className="queue-note">
+                  Los audios de la biblioteca que no están en la parrilla de hoy se agregan al final
+                  de la cola.
+                </p>
+              ) : null}
               {missingCount > 0 ? (
                 <p className="queue-note">
                   {missingCount} elementos sin archivo se omiten de la cola.

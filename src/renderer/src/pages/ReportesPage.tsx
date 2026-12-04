@@ -7,7 +7,7 @@ import {
   Radio,
   RefreshCw
 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type {
   IncidentSeverity,
   MediaType,
@@ -17,6 +17,7 @@ import type {
 } from '@shared/types/domain'
 import { formatDateTime, formatDuration } from '@shared/utils/format'
 import { EmptyState } from '../components/ui/EmptyState'
+import { Notice } from '../components/ui/Notice'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Panel } from '../components/ui/Panel'
 import { StatCard } from '../components/ui/StatCard'
@@ -121,7 +122,15 @@ function ReportTable({ summary }: { summary: ReportSummary }) {
   )
 }
 
-function IncidentsPanel({ summary }: { summary: ReportSummary }) {
+function IncidentsPanel({
+  summary,
+  onResolve,
+  resolvingId
+}: {
+  summary: ReportSummary
+  onResolve: (id: number) => void
+  resolvingId: number | null
+}) {
   return (
     <Panel title="Incidencias" subtitle="Eventos que requieren seguimiento">
       {summary.incidents.length === 0 ? (
@@ -141,9 +150,22 @@ function IncidentsPanel({ summary }: { summary: ReportSummary }) {
                 <span className="table-mono">{formatDateTime(incident.createdAt)}</span>
               </div>
               <p>{incident.message}</p>
-              <span className={incident.resolvedAt ? 'incident-item__resolved' : ''}>
-                {incident.resolvedAt ? 'Resuelta' : 'Abierta'}
-              </span>
+              <div className="incident-item__footer">
+                <span className={incident.resolvedAt ? 'incident-item__resolved' : ''}>
+                  {incident.resolvedAt ? 'Resuelta' : 'Abierta'}
+                </span>
+                {incident.resolvedAt ? null : (
+                  <button
+                    className="btn btn--ghost btn--small"
+                    type="button"
+                    onClick={() => onResolve(incident.id)}
+                    disabled={resolvingId === incident.id}
+                  >
+                    <CheckCircle2 size={14} />
+                    {resolvingId === incident.id ? 'Marcando...' : 'Marcar resuelta'}
+                  </button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
@@ -154,6 +176,26 @@ function IncidentsPanel({ summary }: { summary: ReportSummary }) {
 
 export function ReportesPage() {
   const { data, loading, error, reload } = useReportSummary()
+  const [resolvingId, setResolvingId] = useState<number | null>(null)
+  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; message: string } | null>(null)
+
+  const handleResolve = async (id: number) => {
+    setResolvingId(id)
+    setNotice(null)
+    try {
+      await window.radioflow.reports.resolveIncident(id)
+      setNotice({ tone: 'success', message: 'Incidencia marcada como resuelta.' })
+      reload()
+    } catch (reason) {
+      setNotice({
+        tone: 'error',
+        message: reason instanceof Error ? reason.message : 'No se pudo resolver la incidencia.'
+      })
+    } finally {
+      setResolvingId(null)
+    }
+  }
+
   const summary = useMemo<ReportSummary>(
     () =>
       data ?? {
@@ -219,6 +261,12 @@ export function ReportesPage() {
         />
       </div>
 
+      {notice ? (
+        <Notice tone={notice.tone} onClose={() => setNotice(null)}>
+          {notice.message}
+        </Notice>
+      ) : null}
+
       {error ? (
         <div className="inline-alert" role="alert">
           <AlertTriangle size={16} />
@@ -237,7 +285,11 @@ export function ReportesPage() {
             <ReportTable summary={summary} />
           )}
         </Panel>
-        <IncidentsPanel summary={summary} />
+        <IncidentsPanel
+          summary={summary}
+          onResolve={(id) => void handleResolve(id)}
+          resolvingId={resolvingId}
+        />
       </div>
     </section>
   )

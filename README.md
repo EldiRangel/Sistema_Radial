@@ -2,7 +2,8 @@
 
 Sistema de Gestión de Emisión Radial y Continuidad Programática.
 
-> **Estado actual:** MVP integrado — base real, IPC y seis pantallas conectadas.
+> **Estado actual:** MVP completo — base real, IPC, seis pantallas conectadas, importación
+> de archivos, edición de biblioteca/parrilla/campañas y consola de micrófono en Cabina.
 >
 > Electron + Vite + React + TypeScript, SQLite con Drizzle y motor de audio Web Audio.
 > La aplicación inicializa la base en `<userData>/radioflow.db`, aplica migraciones, carga
@@ -99,13 +100,27 @@ scripts/      Scripts de apoyo (seed, generación de audios, etc.).
 - [Guía de contribución](CONTRIBUTING.md)
 - [Estructura detallada](docs/STRUCTURE.md)
 
+## Funcionalidad entregada
+
+- **Biblioteca:** importación real de WAV/MP3/OGG/FLAC/M4A con lectura de metadatos,
+  detección de duplicados por hash, edición de cues/fades, eliminación protegida y archivos
+  almacenados en `<userData>/media` con claves relativas.
+- **Parrilla:** versiones publicadas y borradores, creación con copia, edición de bloques,
+  alta/baja/orden de elementos, validación de solapamientos y publicación.
+- **Campañas:** anunciantes, vigencias, prioridad, cuñas asociadas y reglas de pauta.
+- **Reportes:** bitácora de `play_log`, incidencias resolubles y exportación CSV.
+- **Configuración:** edición de emisora, zona horaria, crossfade y volumen maestro.
+- **Cabina:** cola del día desde la parrilla publicada más los audios disponibles de la
+  biblioteca que no estén en la parrilla de hoy (los recién importados aparecen al final),
+  reproducción, pausa, detener, anterior/siguiente, progreso, volumen, micrófono en vivo con
+  ganancia y registro de cada emisión en `play_log`.
+
 ## Próximos pasos
 
-1. Cerrar el ERD y el diccionario de datos (Luis Urdaneta).
-2. Implementar el schema Drizzle, la migración y el seed.
-3. Completar el spike de audio y el contrato del motor (Luis Chirinos).
-4. Implementar Biblioteca y Parrilla con datos mock (Esteban).
-5. Conectar el walking skeleton: parrilla, reproducción y registro en `play_log`.
+1. Respaldo automático y restauración de la base desde Configuración.
+2. Programación automática de cuñas según reglas y prioridad.
+3. Historial avanzado y filtros por fecha en Reportes.
+4. Empaquetado firmado e instalador para la entrega final.
 
 ## Nota sobre documentos locales
 
